@@ -233,6 +233,58 @@ describe('AirQualityDataAdapter implementations', () => {
     await expect(emptyAdapter.getAirQuality(28, 77)).rejects.toThrow(
       AirQualityAdapterError,
     );
+
+    // US AQI fallback when PM2.5 & PM10 are null
+    const usAqiFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          latitude: 28.61,
+          longitude: 77.2,
+          current: {
+            us_aqi: 148.6,
+          },
+          hourly: {
+            time: ['', '2026-11-24T10:00', '2026-11-24T11:00'],
+            pm2_5: [null, null, null],
+            pm10: [null, null, null],
+            us_aqi: [100, 140, null],
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const usAdapter = new OpenMeteoAdapter({ fetchFn: usAqiFetch });
+    const usReading = await usAdapter.getAirQuality(28.61, 77.2);
+    expect(usReading.aqi).toBe(149);
+    expect(usReading.hourly).toHaveLength(1);
+
+    // Network failure and schema mismatch branches
+    const networkFailAdapter = new OpenMeteoAdapter({
+      fetchFn: vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch')),
+      maxRetries: 0,
+    });
+    await expect(networkFailAdapter.getAirQuality(28, 77)).rejects.toThrow(/Network error/);
+
+    const badSchemaAdapter = new OpenMeteoAdapter({
+      fetchFn: vi.fn<typeof fetch>().mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ results: 'not-array' }), {
+            status: 200,
+          }),
+      ),
+      maxRetries: 0,
+    });
+    await expect(badSchemaAdapter.searchLocations('Delhi')).rejects.toThrow(
+      /unexpected response shape/,
+    );
+
+    const noResultsAdapter = new OpenMeteoAdapter({
+      fetchFn: vi.fn<typeof fetch>().mockImplementation(
+        async () => new Response(JSON.stringify({}), { status: 200 }),
+      ),
+      maxRetries: 0,
+    });
+    expect(await noResultsAdapter.searchLocations('Nowhere')).toEqual([]);
   });
 
   it('DemoAirQualityAdapter returns labelled offline demo data with timestamps', async () => {
@@ -241,6 +293,9 @@ describe('AirQualityDataAdapter implementations', () => {
 
     const matches = await demo.searchLocations('kanpur');
     expect(matches[0]?.name).toBe('Kanpur');
+
+    const fallbackUnknown = await demo.searchLocations('NonExistentTown');
+    expect(fallbackUnknown[0]?.name).toBe('New Delhi');
 
     const all = await demo.searchLocations('');
     expect(all.length).toBeGreaterThanOrEqual(2);

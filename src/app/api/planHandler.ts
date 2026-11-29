@@ -3,7 +3,12 @@ import { categorize } from '../../lib/aqi';
 import { calculateImpactForPlan } from '../../lib/impact';
 import { generateRecommendations } from '../../lib/recommendations';
 import type { ServerLogger } from '../../lib/security';
-import { recommendationsRequestSchema, validateInput } from '../../lib/validation';
+import {
+  recommendationsRequestSchema,
+  validateInput,
+} from '../../lib/validation';
+import { APP_DEFAULTS } from '../constants';
+import { sendErrorResponse } from './httpResponses';
 
 export interface PlanHandlerDeps {
   logger: ServerLogger;
@@ -15,18 +20,17 @@ export function createPlanHandler(deps: PlanHandlerDeps) {
     const validation = validateInput(recommendationsRequestSchema, req.body);
 
     if (!validation.ok) {
-      deps.logger.log({
+      sendErrorResponse({
+        logger: deps.logger,
+        res,
         level: 'warn',
         event: 'plan_validation_failed',
         route: '/api/plan',
         method: 'POST',
         statusCode: 400,
-        durationMs: Date.now() - startedAt,
         errorCode: 'VALIDATION_ERROR',
-      });
-      res.status(400).json({
-        error: 'Invalid plan request payload.',
-        code: 'VALIDATION_ERROR',
+        message: 'Invalid plan request payload.',
+        durationMs: Date.now() - startedAt,
         issues: validation.errors,
       });
       return;
@@ -42,7 +46,7 @@ export function createPlanHandler(deps: PlanHandlerDeps) {
     const impact = calculateImpactForPlan(
       plan,
       profile,
-      communityHouseholds ?? 100,
+      communityHouseholds ?? APP_DEFAULTS.defaultCommunityHouseholds,
     );
 
     deps.logger.log({

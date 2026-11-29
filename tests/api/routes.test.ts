@@ -633,4 +633,75 @@ describe('AirAware API Routes', () => {
     expect(staleJson.reading.isDemoData).toBe(false);
     expect(staleJson.cachedAt).toBeTruthy();
   });
+
+  it('handles malformed JSON, unknown /api routes, /api/assist validation errors, and /api/air empty geocoding or coordinate queries', async () => {
+    const emptyGeoAdapter: AirQualityDataAdapter = {
+      sourceName: 'EmptyGeo',
+      searchLocations: async () => [],
+      getAirQuality: async (lat, lon, locationName) =>
+        new DemoAirQualityAdapter().getAirQuality(lat, lon, locationName),
+    };
+
+    const srv = await startTestServer({ liveAdapter: emptyGeoAdapter });
+    serversToClose.push(srv.close);
+
+    // 1. Malformed JSON -> 400 INVALID_JSON
+    const badJsonRes = await fetch(`${srv.baseUrl}/api/plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"broken": ',
+    });
+    expect(badJsonRes.status).toBe(400);
+    const badJsonBody = (await badJsonRes.json()) as { code: string };
+    expect(badJsonBody.code).toBe('INVALID_JSON');
+
+    // 2. Unknown /api route -> 404 NOT_FOUND
+    const notFoundRes = await fetch(`${srv.baseUrl}/api/unknown-endpoint`);
+    expect(notFoundRes.status).toBe(404);
+    const notFoundBody = (await notFoundRes.json()) as { code: string };
+    expect(notFoundBody.code).toBe('NOT_FOUND');
+
+    // 3. /api/assist validation failure -> 400 VALIDATION_ERROR
+    const invalidAssistRes = await fetch(`${srv.baseUrl}/api/assist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ city: '' }),
+    });
+    expect(invalidAssistRes.status).toBe(400);
+    const invalidAssistBody = (await invalidAssistRes.json()) as { code: string };
+    expect(invalidAssistBody.code).toBe('VALIDATION_ERROR');
+
+    // 4. Empty geocoding match -> 404 LOCATION_NOT_FOUND
+    const missingCityRes = await fetch(`${srv.baseUrl}/api/air?q=Atlantis`);
+    expect(missingCityRes.status).toBe(404);
+    const missingCityBody = (await missingCityRes.json()) as { code: string };
+    expect(missingCityBody.code).toBe('LOCATION_NOT_FOUND');
+
+    // 5. Coordinate lookup without q succeeds
+    const coordRes = await fetch(
+      `${srv.baseUrl}/api/air?lat=28.6139&lon=77.209&locationName=CustomPin&demo=true`,
+    );
+    expect(coordRes.status).toBe(200);
+    const coordJson = (await coordRes.json()) as {
+      reading: AirQualityReading;
+    };
+    expect(coordJson.reading.locationName).toBe('CustomPin');
+
+    // 6. Geocoded result without region + non-Error upstream failure returns safe 503
+    const statusAdapter: AirQualityDataAdapter = {
+      sourceName: 'StatusBroken',
+      searchLocations: async () => [
+        { name: 'Delhi', country: 'India', latitude: 28.6, longitude: 77.2, source: 'test' },
+      ],
+      getAirQuality: async () => {
+        throw 'non-error string failure';
+      },
+    };
+    const statusSrv = await startTestServer({ liveAdapter: statusAdapter });
+    serversToClose.push(statusSrv.close);
+    const upstream503 = await fetch(`${statusSrv.baseUrl}/api/air?q=Delhi`);
+    expect(upstream503.status).toBe(503);
+    const body503 = (await upstream503.json()) as { code: string };
+    expect(body503.code).toBe('UPSTREAM_UNAVAILABLE');
+  });
 });

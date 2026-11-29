@@ -80,6 +80,20 @@ export const userProfileSchema = z
   })
   .strict();
 
+export const partialStoredProfileSchema = z
+  .object({
+    locationQuery: z.string().trim().min(1).max(120).optional(),
+    household: householdMemberProfileSchema.partial().optional(),
+    commuteMode: commuteModeSchema.optional(),
+    commuteDistanceKmOneWay: z.number().finite().min(0).max(300).optional(),
+    commuteDaysPerWeek: z.number().int().min(0).max(7).optional(),
+    cookingFuel: cookingFuelSchema.optional(),
+    heatingSource: heatingSourceSchema.optional(),
+    homeType: homeTypeSchema.optional(),
+    budgetTier: budgetTierSchema.optional(),
+  })
+  .strip();
+
 export const geocodeQuerySchema = z
   .object({
     q: z.string().trim().min(1).max(120),
@@ -180,6 +194,144 @@ export const geminiAssistOutputSchema = z
     followUpSuggestions: z.array(z.string().trim().min(1).max(160)).max(3),
   })
   .strict();
+
+export const hourlyAqiPointSchema = z.object({
+  timestamp: z.string().min(1),
+  aqi: z.number().finite().min(0),
+  pm25: z.number().finite().nullable().optional(),
+  pm10: z.number().finite().nullable().optional(),
+});
+
+export const aqiTrendSummarySchema = z.object({
+  trend: aqiTrendSchema,
+  delta: z.number().finite(),
+  percentChange: z.number().finite().nullable(),
+  windowHours: z.number().int().min(0),
+  summary: z.string(),
+});
+
+export const airQualityReadingSchema = z.object({
+  aqi: z.number().finite().min(0),
+  pm25: z.number().finite().nullable(),
+  pm10: z.number().finite().nullable(),
+  no2: z.number().finite().nullable(),
+  o3: z.number().finite().nullable(),
+  band: aqiCategoryBandSchema,
+  source: z.string().min(1),
+  timestamp: z.string().min(1),
+  isDemoData: z.boolean(),
+  locationName: z.string().min(1),
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180),
+  hourly: z.array(hourlyAqiPointSchema),
+  trend: aqiTrendSummarySchema,
+});
+
+export const airApiResponseSchema = z.object({
+  reading: airQualityReadingSchema,
+  cacheStatus: z.string().optional(),
+  isStale: z.boolean().optional(),
+  cachedAt: z.string().optional(),
+  expiresAt: z.string().optional(),
+});
+
+export const impactActionIdSchema = z.enum([
+  'shift_car_to_transit',
+  'shift_car_to_carpool',
+  'shift_car_to_wfh',
+  'shift_car_to_bike_walk',
+  'shift_motorcycle_to_transit',
+  'clean_cooking_biomass_to_lpg',
+  'clean_cooking_lpg_to_induction',
+  'stop_open_waste_burning',
+  'replace_wood_heating_with_electric',
+  'diy_box_fan_filter',
+  'timed_ventilation_and_sealing',
+  'kitchen_exhaust_ventilation',
+]);
+
+export const recommendationItemSchema = z.object({
+  id: z.string().min(1),
+  group: z.enum(['dailyRoutine', 'indoorHacks', 'sustainableAlternatives']),
+  timeSlot: z.enum(['early_morning', 'midday', 'evening', 'night', 'all_day']).optional(),
+  title: z.string().min(1),
+  summary: z.string().min(1),
+  rationale: z.string().min(1),
+  costTier: z.enum(['free', 'low_cost', 'investment']),
+  priority: z.enum(['critical', 'high', 'medium', 'low']),
+  tags: z.array(z.string()),
+  applicableToVulnerable: z.boolean(),
+  impactActionId: impactActionIdSchema.optional(),
+});
+
+export const safetyPrecautionSchema = z.object({
+  id: z.string().min(1),
+  severity: z.enum(['advisory', 'warning', 'emergency']),
+  title: z.string().min(1),
+  guidance: z.string().min(1),
+  targetGroups: z.array(z.string()),
+});
+
+export const recommendationPlanSchema = z.object({
+  band: aqiCategoryBandSchema,
+  trend: aqiTrendSchema,
+  dailyRoutine: z.array(recommendationItemSchema),
+  indoorHacks: z.array(recommendationItemSchema),
+  sustainableAlternatives: z.array(recommendationItemSchema),
+  safetyPrecautions: z.array(safetyPrecautionSchema),
+  medicalDisclaimer: z.string().min(1),
+  generatedAt: z.string().min(1),
+});
+
+export const assistApiResponseSchema = z.object({
+  fallback: z.boolean(),
+  fallbackReason: z.string().optional(),
+  cached: z.boolean().optional(),
+  cacheStatus: z.string().optional(),
+  assist: geminiAssistOutputSchema.nullable(),
+  plan: recommendationPlanSchema,
+});
+
+export const openMeteoGeocodingResultItemSchema = z.object({
+  name: z.string().optional(),
+  admin1: z.string().optional(),
+  country: z.string().optional(),
+  latitude: z.number().finite().optional(),
+  longitude: z.number().finite().optional(),
+});
+
+export const openMeteoGeocodingResponseSchema = z.object({
+  results: z.array(openMeteoGeocodingResultItemSchema).optional(),
+});
+
+export const openMeteoAirQualityResponseSchema = z.object({
+  latitude: z.number().finite().optional(),
+  longitude: z.number().finite().optional(),
+  current: z
+    .object({
+      time: z.string().optional(),
+      pm2_5: z.number().finite().nullable().optional(),
+      pm10: z.number().finite().nullable().optional(),
+      nitrogen_dioxide: z.number().finite().nullable().optional(),
+      ozone: z.number().finite().nullable().optional(),
+      us_aqi: z.number().finite().nullable().optional(),
+    })
+    .optional(),
+  hourly: z
+    .object({
+      time: z.array(z.string()).optional(),
+      pm2_5: z.array(z.number().finite().nullable()).optional(),
+      pm10: z.array(z.number().finite().nullable()).optional(),
+      us_aqi: z.array(z.number().finite().nullable()).optional(),
+    })
+    .optional(),
+});
+
+export type AirApiResponse = z.infer<typeof airApiResponseSchema>;
+export type AssistApiResponse = z.infer<typeof assistApiResponseSchema>;
+export type OpenMeteoAirQualityResponse = z.infer<
+  typeof openMeteoAirQualityResponseSchema
+>;
 
 export interface ValidationIssue {
   path: string;

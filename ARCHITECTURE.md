@@ -43,7 +43,7 @@ graph TD
 - **AI Assistant & Coarse Privacy**: `src/lib/ai/assistant.ts`
 - **Cache & Resilience**: `src/lib/cache/ttlCache.ts`, `src/lib/resilience/upstream.ts`
 - **Security, Config & Validation**: `src/lib/security/rateLimiter.ts`, `src/lib/security/headers.ts`, `src/lib/security/logger.ts`, `src/lib/config/env.ts`, `src/lib/validation/schemas.ts`
-- **Frontend Views & Client Persistence**: `src/App.tsx`, `src/lib/storage.ts`, `src/components/*`, `src/i18n/translations.ts`
+- **Frontend Architecture & Client Persistence**: `src/App.tsx`, `src/hooks/*`, `src/services/airAwareApi.ts`, `src/lib/storage.ts`, `src/components/*`, `src/i18n/translations.ts`
 
 ## Known Limitations
 

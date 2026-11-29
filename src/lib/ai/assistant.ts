@@ -13,12 +13,10 @@ import type {
 } from '../../types';
 import { categorize } from '../aqi';
 import type { CacheStatus, TtlCache } from '../cache';
-import type { AppEnvConfig } from '../config';
-import { requireGeminiConfig } from '../config';
+import { requireGeminiConfig, type AppEnvConfig } from '../config';
 import { calculateImpactForPlan } from '../impact';
 import { generateRecommendations } from '../recommendations';
-import type { CircuitBreaker } from '../resilience';
-import { withRetryAndTimeout } from '../resilience';
+import { withRetryAndTimeout, type CircuitBreaker } from '../resilience';
 import { geminiAssistOutputSchema } from '../validation';
 
 export interface AssistantPromptPayload {
@@ -418,12 +416,9 @@ export async function runStructuredAssist(
     input.communityHouseholds ?? 100,
   );
 
-  let modelName: string | undefined;
-  let apiKey: string | undefined;
+  let geminiConfig: { apiKey: string; model: string };
   try {
-    const geminiConfig = requireGeminiConfig(deps.envConfig);
-    apiKey = geminiConfig.apiKey;
-    modelName = geminiConfig.model;
+    geminiConfig = requireGeminiConfig(deps.envConfig);
   } catch {
     return {
       fallback: true,
@@ -455,7 +450,8 @@ export async function runStructuredAssist(
     question: input.question,
   });
 
-  const activeClient = deps.client ?? createStructuredGeminiClient(apiKey);
+  const activeClient =
+    deps.client ?? createStructuredGeminiClient(geminiConfig.apiKey);
 
   try {
     const cacheResult = await deps.cache.getOrFetch(cacheKey, () =>
@@ -463,7 +459,7 @@ export async function runStructuredAssist(
         withRetryAndTimeout(
           async (signal) => {
             const rawText = await activeClient.generateStructuredJson({
-              model: modelName as string,
+              model: geminiConfig.model,
               systemInstruction: FIXED_ASSIST_SYSTEM_PROMPT,
               userDataPrompt,
               signal,
@@ -492,7 +488,7 @@ export async function runStructuredAssist(
       impact,
       assist: cacheResult.value,
       medicalDisclaimer: plan.medicalDisclaimer,
-      modelUsed: modelName,
+      modelUsed: geminiConfig.model,
     };
   } catch {
     return {
@@ -506,7 +502,7 @@ export async function runStructuredAssist(
       impact,
       assist: null,
       medicalDisclaimer: plan.medicalDisclaimer,
-      modelUsed: modelName,
+      modelUsed: geminiConfig.model,
     };
   }
 }

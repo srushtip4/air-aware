@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BarChart3, Globe } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
 import { calculateImpactForPlan } from '../lib/impact';
+import type {
+  ImpactMetricResult,
+  RecommendationPlan,
+  UserProfile,
+} from '../types';
 import { FactorBadge } from './FactorBadge';
-import type { RecommendationPlan, UserProfile } from '../types';
 
 interface ImpactViewProps {
   plan: RecommendationPlan | null;
@@ -11,17 +15,47 @@ interface ImpactViewProps {
   language: Language;
 }
 
+const DEFAULT_HOUSEHOLDS = 100;
+
+interface TableMetricCellProps {
+  metric: ImpactMetricResult;
+}
+
+const TableMetricCell: React.FC<TableMetricCellProps> = ({ metric }) => (
+  <td className="py-3.5 px-4 text-right space-y-1">
+    <div className="font-mono tabular-nums">
+      {metric.value !== null ? `${metric.value} ${metric.unit}` : 'Unavailable'}
+    </div>
+    {metric.value !== null && (
+      <div className="flex justify-end">
+        <FactorBadge kind={metric.kind} confidence={metric.confidence} compact />
+      </div>
+    )}
+  </td>
+);
+
 export const ImpactView: React.FC<ImpactViewProps> = ({
   plan,
   profile,
   language,
 }) => {
   const t = translations[language];
-  const [households, setHouseholds] = useState<number>(100);
+  const [households, setHouseholds] = useState<number>(DEFAULT_HOUSEHOLDS);
 
-  if (!plan) {
+  const impactReport = useMemo(() => {
+    if (!plan) {
+      return null;
+    }
+    return calculateImpactForPlan(plan, profile, households);
+  }, [plan, profile, households]);
+
+  if (!impactReport) {
     return (
-      <main id="main-content" tabIndex={-1} className="max-w-5xl mx-auto px-4 py-16 text-center focus:outline-none">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="max-w-5xl mx-auto px-4 py-16 text-center focus:outline-none"
+      >
         <p className="text-slate-600 dark:text-slate-400">
           No active impact report available. Please check live AQI first.
         </p>
@@ -29,11 +63,14 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
     );
   }
 
-  const impactReport = calculateImpactForPlan(plan, profile, households);
   const { weeklyTotal, communityProjection, perAction } = impactReport;
 
   return (
-    <main id="main-content" tabIndex={-1} className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8 focus:outline-none">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8 focus:outline-none"
+    >
       <div className="bg-white dark:bg-[#111A1E] rounded-2xl p-6 sm:p-8 shadow-sm border border-[#D5DFDC] dark:border-[#22323A] flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div className="space-y-1.5">
           <p className="text-xs font-semibold uppercase tracking-wider text-teal-800 dark:text-teal-300">
@@ -48,7 +85,10 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
         </div>
 
         <div className="bg-[#ECF1EF] dark:bg-[#162228] p-4 rounded-xl w-full md:w-80 space-y-2.5 shrink-0">
-          <label htmlFor="households-slider" className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+          <label
+            htmlFor="households-slider"
+            className="block text-xs font-semibold text-slate-800 dark:text-slate-200"
+          >
             {t.communityHouseholdsSlider}:{' '}
             <strong className="font-mono tabular-nums text-teal-800 dark:text-teal-300">
               {households.toLocaleString()}
@@ -61,7 +101,9 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
             max={5000}
             step={10}
             value={households}
-            onChange={(e) => setHouseholds(parseInt(e.target.value, 10) || 100)}
+            onChange={(e) =>
+              setHouseholds(parseInt(e.target.value, 10) || DEFAULT_HOUSEHOLDS)
+            }
             className="w-full accent-teal-700 dark:accent-teal-400 cursor-pointer"
           />
           <div className="flex justify-between text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
@@ -90,7 +132,8 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
               : 'N/A'}
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            {weeklyTotal.avoidedCo2eKg.unavailableReason || 'Sum of quantified weekly motorized transport CO2e reductions.'}
+            {weeklyTotal.avoidedCo2eKg.unavailableReason ||
+              'Sum of quantified weekly motorized transport CO2e reductions.'}
           </p>
         </div>
 
@@ -111,7 +154,8 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
               : 'N/A'}
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            {weeklyTotal.avoidedPmGrams.unavailableReason || 'Total particulate matter source emissions prevented this week.'}
+            {weeklyTotal.avoidedPmGrams.unavailableReason ||
+              'Total particulate matter source emissions prevented this week.'}
           </p>
         </div>
 
@@ -132,7 +176,8 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
               : 'N/A'}
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            {weeklyTotal.combinedExposureReductionPct.unavailableReason || 'Multiplicative indoor infiltration and filtration reduction (indoor PM2.5 baseline, capped at 90%).'}
+            {weeklyTotal.combinedExposureReductionPct.unavailableReason ||
+              'Multiplicative indoor infiltration and filtration reduction (indoor PM2.5 baseline, capped at 90%).'}
           </p>
           {weeklyTotal.cookingExposureReductionPct &&
             weeklyTotal.cookingExposureReductionPct.value !== null && (
@@ -159,10 +204,14 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
             <Globe className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="font-display text-xl font-bold">{communityProjection.label}</h2>
+            <h2 className="font-display text-xl font-bold">
+              {communityProjection.label}
+            </h2>
             <p className="text-xs text-slate-300">
               Scaling household savings across{' '}
-              <span className="font-mono tabular-nums font-semibold">{households.toLocaleString()}</span>{' '}
+              <span className="font-mono tabular-nums font-semibold">
+                {households.toLocaleString()}
+              </span>{' '}
               participating community members.
             </p>
           </div>
@@ -171,7 +220,9 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-5 border-t border-white/15">
           <div className="bg-white/5 p-5 rounded-xl space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs text-slate-200 font-medium">Community Weekly CO2e Saved</div>
+              <div className="text-xs text-slate-200 font-medium">
+                Community Weekly CO2e Saved
+              </div>
               <FactorBadge
                 kind={communityProjection.weeklyAvoidedCo2eKg.kind}
                 confidence={communityProjection.weeklyAvoidedCo2eKg.confidence}
@@ -186,7 +237,9 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
           </div>
           <div className="bg-white/5 p-5 rounded-xl space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs text-slate-200 font-medium">Community Weekly PM2.5 Prevented</div>
+              <div className="text-xs text-slate-200 font-medium">
+                Community Weekly PM2.5 Prevented
+              </div>
               <FactorBadge
                 kind={communityProjection.weeklyAvoidedPmGrams.kind}
                 confidence={communityProjection.weeklyAvoidedPmGrams.confidence}
@@ -204,7 +257,10 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
 
       <div className="bg-white dark:bg-[#111A1E] rounded-2xl p-6 sm:p-8 shadow-sm border border-[#D5DFDC] dark:border-[#22323A] space-y-5">
         <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-          <BarChart3 className="w-5 h-5 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+          <BarChart3
+            className="w-5 h-5 text-teal-700 dark:text-teal-400"
+            aria-hidden="true"
+          />
           {t.dataTableTitle}
         </h2>
         <div className="overflow-x-auto">
@@ -219,56 +275,16 @@ export const ImpactView: React.FC<ImpactViewProps> = ({
             </thead>
             <tbody className="divide-y divide-[#D5DFDC] dark:divide-[#22323A] text-slate-700 dark:text-slate-300">
               {perAction.map((act) => (
-                <tr key={act.actionId} className="hover:bg-[#ECF1EF]/70 dark:hover:bg-[#162228]">
-                  <td className="py-3.5 px-4 font-medium text-slate-900 dark:text-slate-100">{act.label}</td>
-                  <td className="py-3.5 px-4 text-right space-y-1">
-                    <div className="font-mono tabular-nums">
-                      {act.avoidedCo2eKgPerWeek.value !== null
-                        ? `${act.avoidedCo2eKgPerWeek.value} ${act.avoidedCo2eKgPerWeek.unit}`
-                        : 'Unavailable'}
-                    </div>
-                    {act.avoidedCo2eKgPerWeek.value !== null && (
-                      <div className="flex justify-end">
-                        <FactorBadge
-                          kind={act.avoidedCo2eKgPerWeek.kind}
-                          confidence={act.avoidedCo2eKgPerWeek.confidence}
-                          compact
-                        />
-                      </div>
-                    )}
+                <tr
+                  key={act.actionId}
+                  className="hover:bg-[#ECF1EF]/70 dark:hover:bg-[#162228]"
+                >
+                  <td className="py-3.5 px-4 font-medium text-slate-900 dark:text-slate-100">
+                    {act.label}
                   </td>
-                  <td className="py-3.5 px-4 text-right space-y-1">
-                    <div className="font-mono tabular-nums">
-                      {act.avoidedPmGramsPerWeek.value !== null
-                        ? `${act.avoidedPmGramsPerWeek.value} ${act.avoidedPmGramsPerWeek.unit}`
-                        : 'Unavailable'}
-                    </div>
-                    {act.avoidedPmGramsPerWeek.value !== null && (
-                      <div className="flex justify-end">
-                        <FactorBadge
-                          kind={act.avoidedPmGramsPerWeek.kind}
-                          confidence={act.avoidedPmGramsPerWeek.confidence}
-                          compact
-                        />
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4 text-right space-y-1">
-                    <div className="font-mono tabular-nums">
-                      {act.householdExposureReductionPct.value !== null
-                        ? `${act.householdExposureReductionPct.value} ${act.householdExposureReductionPct.unit}`
-                        : 'Unavailable'}
-                    </div>
-                    {act.householdExposureReductionPct.value !== null && (
-                      <div className="flex justify-end">
-                        <FactorBadge
-                          kind={act.householdExposureReductionPct.kind}
-                          confidence={act.householdExposureReductionPct.confidence}
-                          compact
-                        />
-                      </div>
-                    )}
-                  </td>
+                  <TableMetricCell metric={act.avoidedCo2eKgPerWeek} />
+                  <TableMetricCell metric={act.avoidedPmGramsPerWeek} />
+                  <TableMetricCell metric={act.householdExposureReductionPct} />
                 </tr>
               ))}
             </tbody>

@@ -1,3 +1,4 @@
+import type { z } from 'zod';
 import type {
   AirQualityDataAdapter,
   AirQualityReading,
@@ -9,6 +10,11 @@ import {
   UpstreamTimeoutError,
   withRetryAndTimeout,
 } from '../resilience';
+import {
+  openMeteoAirQualityResponseSchema,
+  openMeteoGeocodingResponseSchema,
+  type OpenMeteoAirQualityResponse,
+} from '../validation/schemas';
 import { categorize, computeIndianAqiFromPm } from './bands';
 import { analyzeAqiTrend } from './trend';
 
@@ -22,34 +28,12 @@ export interface OpenMeteoAdapterOptions {
   now?: () => Date;
 }
 
-interface OpenMeteoAirQualityResponse {
-  latitude?: number;
-  longitude?: number;
-  current?: {
-    time?: string;
-    pm2_5?: number | null;
-    pm10?: number | null;
-    nitrogen_dioxide?: number | null;
-    ozone?: number | null;
-    us_aqi?: number | null;
-  };
-  hourly?: {
-    time?: string[];
-    pm2_5?: Array<number | null>;
-    pm10?: Array<number | null>;
-    us_aqi?: Array<number | null>;
-  };
-}
-
-interface OpenMeteoGeocodingResponse {
-  results?: Array<{
-    name?: string;
-    admin1?: string;
-    country?: string;
-    latitude?: number;
-    longitude?: number;
-  }>;
-}
+const DEFAULT_TIMEOUT_MS = 8_000;
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_BASE_DELAY_MS = 150;
+const GEOCODING_MAX_COUNT = 10;
+const HOURLY_PAST_HOURS = 12;
+const MS_PER_HOUR = 3_600_000;
 
 export class AirQualityAdapterError extends Error {
   public readonly statusCode?: number;
@@ -59,6 +43,66 @@ export class AirQualityAdapterError extends Error {
     this.name = 'AirQualityAdapterError';
     this.statusCode = statusCode;
   }
+}
+
+function buildGeocodingUrl(query: string, limit: number): string {
+  const url = new URL('https://geocoding-api.open-meteo.com/v1/search');
+  url.searchParams.set('name', query);
+  url.searchParams.set(
+    'count',
+    String(Math.min(Math.max(1, limit), GEOCODING_MAX_COUNT)),
+  );
+  url.searchParams.set('language', 'en');
+  url.searchParams.set('format', 'json');
+  return url.toString();
+}
+
+function buildAirQualityUrl(latitude: number, longitude: number): string {
+  const url = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
+  url.searchParams.set('latitude', String(latitude));
+  url.searchParams.set('longitude', String(longitude));
+  url.searchParams.set(
+    'current',
+    'pm2_5,pm10,nitrogen_dioxide,ozone,us_aqi',
+  );
+  url.searchParams.set('hourly', 'pm2_5,pm10,us_aqi');
+  url.searchParams.set('past_hours', String(HOURLY_PAST_HOURS));
+  url.searchParams.set('forecast_hours', '1');
+  url.searchParams.set('timezone', 'UTC');
+  return url.toString();
+}
+
+function toUtcIsoString(rawTimestamp: string): string {
+  const normalized = rawTimestamp.endsWith('Z')
+    ? rawTimestamp
+    : `${rawTimestamp}Z`;
+  return new Date(normalized).toISOString();
+}
+
+interface RawGeocodingItem {
+  name?: string;
+  admin1?: string;
+  country?: string;
+  latitude?: number;
+  longitude?: number;
+}
+
+function toGeocodedLocation(item: RawGeocodingItem): GeocodedLocation | null {
+  if (
+    typeof item.name !== 'string' ||
+    typeof item.latitude !== 'number' ||
+    typeof item.longitude !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    name: item.name,
+    region: item.admin1,
+    country: item.country ?? 'Unknown',
+    latitude: item.latitude,
+    longitude: item.longitude,
+    source: 'Open-Meteo Geocoding API',
+  };
 }
 
 export class OpenMeteoAdapter implements AirQualityDataAdapter {
@@ -73,9 +117,9 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
 
   constructor(options: OpenMeteoAdapterOptions = {}) {
     this.fetchFn = options.fetchFn ?? fetch;
-    this.timeoutMs = options.timeoutMs ?? 8_000;
-    this.maxRetries = options.maxRetries ?? 2;
-    this.baseDelayMs = options.baseDelayMs ?? 150;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
+    this.baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
     this.sleepFn = options.sleepFn;
     this.circuitBreaker =
       options.circuitBreaker ??
@@ -96,35 +140,19 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
       return [];
     }
 
-    const url = new URL('https://geocoding-api.open-meteo.com/v1/search');
-    url.searchParams.set('name', trimmed);
-    url.searchParams.set('count', String(Math.min(Math.max(1, limit), 10)));
-    url.searchParams.set('language', 'en');
-    url.searchParams.set('format', 'json');
-
-    const data = await this.fetchJsonWithResilience<OpenMeteoGeocodingResponse>(
-      url.toString(),
+    const data = await this.fetchValidatedJson(
+      buildGeocodingUrl(trimmed, limit),
       'Open-Meteo Geocoding API',
+      openMeteoGeocodingResponseSchema,
     );
-    if (!Array.isArray(data.results)) {
+
+    if (!data.results) {
       return [];
     }
 
     return data.results
-      .filter(
-        (item) =>
-          typeof item.name === 'string' &&
-          typeof item.latitude === 'number' &&
-          typeof item.longitude === 'number',
-      )
-      .map((item) => ({
-        name: item.name as string,
-        region: item.admin1,
-        country: item.country ?? 'Unknown',
-        latitude: item.latitude as number,
-        longitude: item.longitude as number,
-        source: 'Open-Meteo Geocoding API',
-      }));
+      .map(toGeocodedLocation)
+      .filter((loc): loc is GeocodedLocation => loc !== null);
   }
 
   public async getAirQuality(
@@ -139,22 +167,12 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
       throw new RangeError(`Invalid longitude: ${longitude}`);
     }
 
-    const url = new URL('https://air-quality-api.open-meteo.com/v1/air-quality');
-    url.searchParams.set('latitude', String(latitude));
-    url.searchParams.set('longitude', String(longitude));
-    url.searchParams.set(
-      'current',
-      'pm2_5,pm10,nitrogen_dioxide,ozone,us_aqi',
-    );
-    url.searchParams.set('hourly', 'pm2_5,pm10,us_aqi');
-    url.searchParams.set('past_hours', '12');
-    url.searchParams.set('forecast_hours', '1');
-    url.searchParams.set('timezone', 'UTC');
-
-    const payload = await this.fetchJsonWithResilience<OpenMeteoAirQualityResponse>(
-      url.toString(),
+    const payload = await this.fetchValidatedJson(
+      buildAirQualityUrl(latitude, longitude),
       'Open-Meteo Air Quality API',
+      openMeteoAirQualityResponseSchema,
     );
+
     const current = payload.current;
     if (!current) {
       throw new AirQualityAdapterError(
@@ -162,13 +180,10 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
       );
     }
 
-    const pm25 = typeof current.pm2_5 === 'number' ? current.pm2_5 : null;
-    const pm10 = typeof current.pm10 === 'number' ? current.pm10 : null;
-    const no2 =
-      typeof current.nitrogen_dioxide === 'number'
-        ? current.nitrogen_dioxide
-        : null;
-    const o3 = typeof current.ozone === 'number' ? current.ozone : null;
+    const pm25 = current.pm2_5 ?? null;
+    const pm10 = current.pm10 ?? null;
+    const no2 = current.nitrogen_dioxide ?? null;
+    const o3 = current.ozone ?? null;
 
     const computedIndianAqi = computeIndianAqiFromPm(pm25, pm10);
     const fallbackUsAqi =
@@ -187,7 +202,7 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
     const trend = analyzeAqiTrend(hourly);
     const band = categorize(aqi).band;
     const timestamp = current.time
-      ? new Date(current.time.endsWith('Z') ? current.time : `${current.time}Z`).toISOString()
+      ? toUtcIsoString(current.time)
       : this.now().toISOString();
 
     return {
@@ -211,7 +226,7 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
   private parseHourly(
     hourly: OpenMeteoAirQualityResponse['hourly'],
   ): HourlyAqiPoint[] {
-    if (!hourly || !Array.isArray(hourly.time)) {
+    if (!hourly || !hourly.time) {
       return [];
     }
 
@@ -234,9 +249,8 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
         continue;
       }
 
-      const isoTime = rawTime.endsWith('Z') ? rawTime : `${rawTime}Z`;
       points.push({
-        timestamp: new Date(isoTime).toISOString(),
+        timestamp: toUtcIsoString(rawTime),
         aqi: pointAqi,
         pm25,
         pm10,
@@ -246,10 +260,11 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
     return points;
   }
 
-  private async fetchJsonWithResilience<TPayload>(
+  private async fetchValidatedJson<TSchema extends z.ZodType>(
     url: string,
     serviceLabel: string,
-  ): Promise<TPayload> {
+    schema: TSchema,
+  ): Promise<z.infer<TSchema>> {
     return this.circuitBreaker.execute(() =>
       withRetryAndTimeout(
         async (signal) => {
@@ -280,7 +295,16 @@ export class OpenMeteoAdapter implements AirQualityDataAdapter {
             );
           }
 
-          return (await response.json()) as TPayload;
+          const rawJson: unknown = await response.json();
+          const parsed = schema.safeParse(rawJson);
+          if (!parsed.success) {
+            throw new AirQualityAdapterError(
+              `${serviceLabel} returned an unexpected response shape`,
+              502,
+            );
+          }
+
+          return parsed.data;
         },
         {
           timeoutMs: this.timeoutMs,
@@ -310,22 +334,24 @@ export interface DemoPreset {
   hourlyAqiSequence: number[];
 }
 
-const DEMO_PRESETS: readonly DemoPreset[] = [
-  {
-    location: {
-      name: 'New Delhi',
-      region: 'Delhi',
-      country: 'India',
-      latitude: 28.6139,
-      longitude: 77.209,
-      source: 'AirAware Offline Demo Dataset',
-    },
-    pm25: 278,
-    pm10: 410,
-    no2: 68,
-    o3: 32,
-    hourlyAqiSequence: [365, 378, 392, 405, 418, 424],
+const DEFAULT_DEMO_PRESET: DemoPreset = {
+  location: {
+    name: 'New Delhi',
+    region: 'Delhi',
+    country: 'India',
+    latitude: 28.6139,
+    longitude: 77.209,
+    source: 'AirAware Offline Demo Dataset',
   },
+  pm25: 278,
+  pm10: 410,
+  no2: 68,
+  o3: 32,
+  hourlyAqiSequence: [365, 378, 392, 405, 418, 424],
+};
+
+const DEMO_PRESETS: readonly DemoPreset[] = [
+  DEFAULT_DEMO_PRESET,
   {
     location: {
       name: 'Kanpur',
@@ -362,14 +388,18 @@ const DEMO_PRESETS: readonly DemoPreset[] = [
  * Labelled deterministic offline demo-data adapter for testing, offline use, and demos.
  */
 export class DemoAirQualityAdapter implements AirQualityDataAdapter {
-  public readonly sourceName = 'AirAware Offline Demo Dataset (Simulated Winter Smog)';
+  public readonly sourceName =
+    'AirAware Offline Demo Dataset (Simulated Winter Smog)';
   private readonly now: () => Date;
 
   constructor(now: () => Date = () => new Date()) {
     this.now = now;
   }
 
-  public async searchLocations(query: string, limit = 5): Promise<GeocodedLocation[]> {
+  public async searchLocations(
+    query: string,
+    limit = 5,
+  ): Promise<GeocodedLocation[]> {
     const normalized = query.trim().toLowerCase();
     if (!normalized) {
       return DEMO_PRESETS.slice(0, limit).map((p) => p.location);
@@ -382,7 +412,10 @@ export class DemoAirQualityAdapter implements AirQualityDataAdapter {
         p.location.country.toLowerCase().includes(normalized),
     ).map((p) => p.location);
 
-    return (matches.length > 0 ? matches : [DEMO_PRESETS[0]!.location]).slice(0, limit);
+    return (matches.length > 0 ? matches : [DEFAULT_DEMO_PRESET.location]).slice(
+      0,
+      limit,
+    );
   }
 
   public async getAirQuality(
@@ -392,14 +425,18 @@ export class DemoAirQualityAdapter implements AirQualityDataAdapter {
   ): Promise<AirQualityReading> {
     const nearest = this.findNearestPreset(latitude, longitude);
     const referenceTime = this.now();
-    const hourly: HourlyAqiPoint[] = nearest.hourlyAqiSequence.map((val, idx, arr) => {
-      const hoursAgo = arr.length - 1 - idx;
-      const pointTime = new Date(referenceTime.getTime() - hoursAgo * 3_600_000);
-      return {
-        timestamp: pointTime.toISOString(),
-        aqi: val,
-      };
-    });
+    const hourly: HourlyAqiPoint[] = nearest.hourlyAqiSequence.map(
+      (val, idx, arr) => {
+        const hoursAgo = arr.length - 1 - idx;
+        const pointTime = new Date(
+          referenceTime.getTime() - hoursAgo * MS_PER_HOUR,
+        );
+        return {
+          timestamp: pointTime.toISOString(),
+          aqi: val,
+        };
+      },
+    );
 
     const aqi =
       computeIndianAqiFromPm(nearest.pm25, nearest.pm10) ??
@@ -425,7 +462,7 @@ export class DemoAirQualityAdapter implements AirQualityDataAdapter {
   }
 
   private findNearestPreset(latitude: number, longitude: number): DemoPreset {
-    let best = DEMO_PRESETS[0]!;
+    let best = DEFAULT_DEMO_PRESET;
     let bestDistance = Number.POSITIVE_INFINITY;
 
     for (const preset of DEMO_PRESETS) {

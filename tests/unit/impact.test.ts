@@ -265,5 +265,43 @@ describe('Impact calculator & sourced factors', () => {
     const report = calculateImpactForPlan(plan, profile, 100);
     expect(report.perAction.length).toBeGreaterThan(0);
     expect(report.communityProjection.isProjection).toBe(true);
+
+    // Non-solid fuels report explicit zero PM savings cleanly
+    const lpgBiomassCheck = estimateActionImpact(
+      'clean_cooking_biomass_to_lpg',
+      makeProfile({ cookingFuel: 'lpg' }),
+    );
+    expect(lpgBiomassCheck.avoidedPmGramsPerWeek.value).toBe(0);
+
+    const electricHeatCheck = estimateActionImpact(
+      'replace_wood_heating_with_electric',
+      makeProfile({ heatingSource: 'electric_heater' }),
+    );
+    expect(electricHeatCheck.avoidedPmGramsPerWeek.value).toBe(0);
+
+    // Diesel car -> transit, carpool, WFH, and active transport
+    const dieselTransit = estimateActionImpact(
+      'shift_car_to_transit',
+      makeProfile({ commuteMode: 'car_diesel' }),
+    );
+    expect(dieselTransit.avoidedPmGramsPerWeek.value).toBeGreaterThan(0);
+
+    const carpoolShift = estimateActionImpact(
+      'shift_car_to_carpool',
+      makeProfile({ commuteMode: 'car_petrol' }),
+    );
+    expect(carpoolShift.avoidedCo2eKgPerWeek.value).toBeGreaterThan(0);
+
+    const wfhZeroDays = estimateActionImpact(
+      'shift_car_to_wfh',
+      makeProfile({ commuteDaysPerWeek: 0 }),
+    );
+    expect(wfhZeroDays.avoidedCo2eKgPerWeek.value).toBe(0);
+
+    const activeShift = estimateActionImpact(
+      'shift_car_to_bike_walk',
+      makeProfile({ commuteMode: 'public_transit' }),
+    );
+    expect(activeShift.avoidedCo2eKgPerWeek.value).toBe(0);
   });
 });

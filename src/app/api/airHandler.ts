@@ -1,12 +1,14 @@
 import type { Request, Response } from 'express';
+import type { CacheStatus, TtlCache } from '../../lib/cache';
+import type { ServerLogger } from '../../lib/security';
+import { airRouteQuerySchema, validateInput } from '../../lib/validation';
 import type {
   AirQualityDataAdapter,
   AirQualityReading,
   GeocodedLocation,
 } from '../../types';
-import type { CacheStatus, TtlCache } from '../../lib/cache';
-import type { ServerLogger } from '../../lib/security';
-import { airRouteQuerySchema, validateInput } from '../../lib/validation';
+import { APP_DEFAULTS } from '../constants';
+import { sendErrorResponse } from './httpResponses';
 
 export interface AirHandlerDeps {
   liveAdapter: AirQualityDataAdapter;
@@ -22,18 +24,17 @@ export function createAirHandler(deps: AirHandlerDeps) {
     const validation = validateInput(airRouteQuerySchema, req.query);
 
     if (!validation.ok) {
-      deps.logger.log({
+      sendErrorResponse({
+        logger: deps.logger,
+        res,
         level: 'warn',
         event: 'air_validation_failed',
         route: '/api/air',
         method: 'GET',
         statusCode: 400,
-        durationMs: Date.now() - startedAt,
         errorCode: 'VALIDATION_ERROR',
-      });
-      res.status(400).json({
-        error: 'Invalid air quality query parameters.',
-        code: 'VALIDATION_ERROR',
+        message: 'Invalid air quality query parameters.',
+        durationMs: Date.now() - startedAt,
         issues: validation.errors,
       });
       return;
@@ -50,10 +51,11 @@ export function createAirHandler(deps: AirHandlerDeps) {
       let targetLon = query.lon;
       let locationName = query.locationName;
 
-      if (query.q !== undefined) {
-        const geoKey = `${modePrefix}:geo:${query.q.toLowerCase()}`;
+      const cityQuery = query.q;
+      if (cityQuery !== undefined) {
+        const geoKey = `${modePrefix}:geo:${cityQuery.toLowerCase()}`;
         const geoCached = await deps.geocodeCache.getOrFetch(geoKey, () =>
-          adapter.searchLocations(query.q as string, 5),
+          adapter.searchLocations(cityQuery, APP_DEFAULTS.defaultGeocodeLimit),
         );
         locations = geoCached.value;
 
@@ -117,21 +119,19 @@ export function createAirHandler(deps: AirHandlerDeps) {
         expiresAt: new Date(aqiCached.expiresAt).toISOString(),
       });
     } catch (err) {
-      deps.logger.log({
+      sendErrorResponse({
+        logger: deps.logger,
+        res,
         level: 'error',
         event: 'air_upstream_failed',
         route: '/api/air',
         method: 'GET',
         statusCode: 503,
-        durationMs: Date.now() - startedAt,
         errorCode: 'UPSTREAM_UNAVAILABLE',
-        detail: err instanceof Error ? err.message : 'Upstream adapter failure',
-      });
-
-      res.status(503).json({
-        error:
+        message:
           'Air quality data service is temporarily unavailable. You can retry or enable demo mode.',
-        code: 'UPSTREAM_UNAVAILABLE',
+        durationMs: Date.now() - startedAt,
+        detail: err instanceof Error ? err.message : 'Upstream adapter failure',
       });
     }
   };

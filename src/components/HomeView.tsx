@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useTransition } from 'react';
+import React, { useEffect, useRef, useState, useTransition } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -45,6 +45,14 @@ const getBadgeStyles = (band: string): string => {
   }
 };
 
+const QUICK_CITIES = [
+  'New Delhi',
+  'Kanpur',
+  'Bengaluru',
+  'Mumbai',
+  'Kolkata',
+] as const;
+
 export const HomeView: React.FC<HomeViewProps> = ({
   reading,
   isLoading,
@@ -59,12 +67,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const t = translations[language];
   const [query, setQuery] = useState(profile.locationQuery || 'New Delhi');
   const [isPending, startTransition] = useTransition();
+  const hasAttemptedInitialFetchRef = useRef(false);
 
   useEffect(() => {
+    if (hasAttemptedInitialFetchRef.current) {
+      return;
+    }
+    hasAttemptedInitialFetchRef.current = true;
     if (profile.locationQuery && !reading && !isLoading) {
       onFetchByCity(profile.locationQuery, isDemoMode);
     }
-  }, []);
+  }, [isDemoMode, isLoading, onFetchByCity, profile.locationQuery, reading]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,7 +172,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
             <span className="font-semibold text-slate-600 dark:text-slate-400">Quick Cities:</span>
-            {['New Delhi', 'Kanpur', 'Bengaluru', 'Mumbai', 'Kolkata'].map((city) => {
+            {QUICK_CITIES.map((city) => {
               const isSelected = query.toLowerCase() === city.toLowerCase();
               return (
                 <button

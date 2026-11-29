@@ -12,13 +12,23 @@ vi.mock('@google/genai', () => ({
 }));
 
 describe('Gemini Client Factories', () => {
-  it('creates text client and invokes generateContent model call', () => {
+  it('creates text client and invokes generateContent model call', async () => {
     const textClient = createGeminiTextClient('test-key');
-    expect(textClient).toBeDefined();
+    const reply = await textClient.generateText({
+      model: 'gemini-test-model',
+      systemInstruction: 'Be helpful.',
+      userPrompt: 'Check AQI.',
+    });
+    expect(reply).toBe('Test AI response');
   });
 
-  it('creates structured JSON client', () => {
+  it('creates structured JSON client and invokes generateContent with JSON schema', async () => {
     const jsonClient = createStructuredGeminiClient('test-key');
-    expect(jsonClient).toBeDefined();
+    const jsonReply = await jsonClient.generateStructuredJson({
+      model: 'gemini-test-model',
+      systemInstruction: 'Return JSON.',
+      userDataPrompt: '{}',
+    });
+    expect(jsonReply).toBe('Test AI response');
   });
 });

@@ -180,6 +180,35 @@ describe('Security helpers, coarse privacy, and cache key hashing', () => {
     limiter.check('10.0.0.5');
     expect(limiter.size()).toBe(1);
     limiter.clear();
+
+    // Constructor bounds checks and partial sliding-window pruning
+    expect(
+      () => new PerInstanceIpRateLimiter({ windowMs: 0, maxRequests: 1 }),
+    ).toThrow(RangeError);
+    expect(
+      () => new PerInstanceIpRateLimiter({ windowMs: 1000, maxRequests: 0 }),
+    ).toThrow(RangeError);
+    expect(
+      () =>
+        new PerInstanceIpRateLimiter({
+          windowMs: 1000,
+          maxRequests: 2,
+          maxEntries: 0,
+        }),
+    ).toThrow(RangeError);
+
+    let pruneClock = 1000;
+    const partialLimiter = new PerInstanceIpRateLimiter({
+      windowMs: 500,
+      maxRequests: 5,
+      now: () => pruneClock,
+    });
+    partialLimiter.check('192.168.1.1');
+    pruneClock += 300;
+    partialLimiter.check('192.168.1.1');
+    pruneClock += 300; // First hit expired (1000 <= 1100), second hit still active (1300 > 1100)
+    expect(partialLimiter.pruneExpired(pruneClock)).toBe(0);
+    expect(partialLimiter.size()).toBe(1);
   });
 
   it('defines strict security headers and redacts secrets in server logs', () => {
@@ -205,6 +234,12 @@ describe('Security helpers, coarse privacy, and cache key hashing', () => {
       detail: 'api_key=supersecret',
     });
     expect(lines[0]).not.toContain('supersecret');
+
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const defaultLogger = createServerLogger();
+    defaultLogger.log({ level: 'info', event: 'boot', route: '/api/health' });
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    infoSpy.mockRestore();
   });
 
   it('strips street addresses into coarse profile buckets and hashes cache keys deterministically', () => {

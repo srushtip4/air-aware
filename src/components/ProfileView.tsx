@@ -1,14 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Sliders } from 'lucide-react';
 import { translations, type Language } from '../i18n/translations';
-import type {
-  BudgetTier,
-  CommuteMode,
-  CookingFuel,
-  HeatingSource,
-  HomeType,
-  UserProfile,
-} from '../types';
+import {
+  budgetTierSchema,
+  commuteModeSchema,
+  cookingFuelSchema,
+  heatingSourceSchema,
+  homeTypeSchema,
+} from '../lib/validation/schemas';
+import type { UserProfile } from '../types';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -16,10 +16,13 @@ interface ProfileViewProps {
   language: Language;
 }
 
+const SAVE_BANNER_DURATION_MS = 4000;
+
 const inputClasses =
   'w-full px-3.5 py-2.5 bg-[#F4F7F6] dark:bg-[#162228] border border-[#D5DFDC] dark:border-[#22323A] rounded-xl text-sm text-slate-900 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 dark:focus-visible:ring-teal-400 transition';
 
-const labelClasses = 'block text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1.5';
+const labelClasses =
+  'block text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1.5';
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
@@ -30,11 +33,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [formState, setFormState] = useState<UserProfile>(profile);
   const [successMessage, setSuccessMessage] = useState(false);
 
+  useEffect(() => {
+    if (!successMessage) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setSuccessMessage(false);
+    }, SAVE_BANNER_DURATION_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [successMessage]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveProfile(formState);
     setSuccessMessage(true);
-    setTimeout(() => setSuccessMessage(false), 4000);
   };
 
   return (
@@ -62,7 +76,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             aria-live="polite"
             className="bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 p-4 rounded-xl flex items-center gap-3 text-emerald-900 dark:text-emerald-200"
           >
-            <CheckCircle2 className="w-5 h-5 text-emerald-700 dark:text-emerald-300 shrink-0" aria-hidden="true" />
+            <CheckCircle2
+              className="w-5 h-5 text-emerald-700 dark:text-emerald-300 shrink-0"
+              aria-hidden="true"
+            />
             <p className="text-sm font-semibold">{t.profileSavedSuccess}</p>
           </div>
         )}
@@ -77,7 +94,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 id="locationQuery"
                 type="text"
                 value={formState.locationQuery}
-                onChange={(e) => setFormState({ ...formState, locationQuery: e.target.value })}
+                onChange={(e) =>
+                  setFormState({ ...formState, locationQuery: e.target.value })
+                }
                 required
                 className={inputClasses}
               />
@@ -96,7 +115,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onChange={(e) =>
                   setFormState({
                     ...formState,
-                    household: { ...formState.household, householdSize: parseInt(e.target.value, 10) || 1 },
+                    household: {
+                      ...formState.household,
+                      householdSize: parseInt(e.target.value, 10) || 1,
+                    },
                   })
                 }
                 required
@@ -117,12 +139,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onChange={(e) =>
                     setFormState({
                       ...formState,
-                      household: { ...formState.household, hasChildren: e.target.checked },
+                      household: {
+                        ...formState.household,
+                        hasChildren: e.target.checked,
+                      },
                     })
                   }
                   className="w-4 h-4 accent-teal-700 dark:accent-teal-400 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                 />
-                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">{t.hasChildrenLabel}</span>
+                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  {t.hasChildrenLabel}
+                </span>
               </label>
 
               <label className="flex items-center gap-3 p-3 rounded-xl bg-[#ECF1EF] dark:bg-[#162228] cursor-pointer">
@@ -132,12 +159,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onChange={(e) =>
                     setFormState({
                       ...formState,
-                      household: { ...formState.household, hasElderly: e.target.checked },
+                      household: {
+                        ...formState.household,
+                        hasElderly: e.target.checked,
+                      },
                     })
                   }
                   className="w-4 h-4 accent-teal-700 dark:accent-teal-400 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                 />
-                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">{t.hasElderlyLabel}</span>
+                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  {t.hasElderlyLabel}
+                </span>
               </label>
 
               <label className="flex items-center gap-3 p-3 rounded-xl bg-[#ECF1EF] dark:bg-[#162228] cursor-pointer">
@@ -147,12 +179,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onChange={(e) =>
                     setFormState({
                       ...formState,
-                      household: { ...formState.household, hasRespiratoryCondition: e.target.checked },
+                      household: {
+                        ...formState.household,
+                        hasRespiratoryCondition: e.target.checked,
+                      },
                     })
                   }
                   className="w-4 h-4 accent-teal-700 dark:accent-teal-400 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                 />
-                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">{t.hasRespiratoryCondition}</span>
+                <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  {t.hasRespiratoryCondition}
+                </span>
               </label>
             </div>
           </div>
@@ -165,7 +202,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <select
                 id="commuteMode"
                 value={formState.commuteMode}
-                onChange={(e) => setFormState({ ...formState, commuteMode: e.target.value as CommuteMode })}
+                onChange={(e) => {
+                  const parsed = commuteModeSchema.safeParse(e.target.value);
+                  if (parsed.success) {
+                    setFormState({ ...formState, commuteMode: parsed.data });
+                  }
+                }}
                 className={inputClasses}
               >
                 <option value="car_petrol">Car (Petrol)</option>
@@ -189,7 +231,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 min={0}
                 max={200}
                 value={formState.commuteDistanceKmOneWay}
-                onChange={(e) => setFormState({ ...formState, commuteDistanceKmOneWay: parseFloat(e.target.value) || 0 })}
+                onChange={(e) =>
+                  setFormState({
+                    ...formState,
+                    commuteDistanceKmOneWay: parseFloat(e.target.value) || 0,
+                  })
+                }
                 className={`${inputClasses} font-mono tabular-nums`}
               />
             </div>
@@ -204,7 +251,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 min={0}
                 max={7}
                 value={formState.commuteDaysPerWeek}
-                onChange={(e) => setFormState({ ...formState, commuteDaysPerWeek: parseInt(e.target.value, 10) || 0 })}
+                onChange={(e) =>
+                  setFormState({
+                    ...formState,
+                    commuteDaysPerWeek: parseInt(e.target.value, 10) || 0,
+                  })
+                }
                 className={`${inputClasses} font-mono tabular-nums`}
               />
             </div>
@@ -218,7 +270,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <select
                 id="cookingFuel"
                 value={formState.cookingFuel}
-                onChange={(e) => setFormState({ ...formState, cookingFuel: e.target.value as CookingFuel })}
+                onChange={(e) => {
+                  const parsed = cookingFuelSchema.safeParse(e.target.value);
+                  if (parsed.success) {
+                    setFormState({ ...formState, cookingFuel: parsed.data });
+                  }
+                }}
                 className={inputClasses}
               >
                 <option value="lpg">LPG Cylinder / Gas</option>
@@ -236,7 +293,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <select
                 id="heatingSource"
                 value={formState.heatingSource}
-                onChange={(e) => setFormState({ ...formState, heatingSource: e.target.value as HeatingSource })}
+                onChange={(e) => {
+                  const parsed = heatingSourceSchema.safeParse(e.target.value);
+                  if (parsed.success) {
+                    setFormState({ ...formState, heatingSource: parsed.data });
+                  }
+                }}
                 className={inputClasses}
               >
                 <option value="none">None / Not Needed</option>
@@ -257,7 +319,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <select
                 id="homeType"
                 value={formState.homeType}
-                onChange={(e) => setFormState({ ...formState, homeType: e.target.value as HomeType })}
+                onChange={(e) => {
+                  const parsed = homeTypeSchema.safeParse(e.target.value);
+                  if (parsed.success) {
+                    setFormState({ ...formState, homeType: parsed.data });
+                  }
+                }}
                 className={inputClasses}
               >
                 <option value="apartment">Apartment / High-rise</option>
@@ -274,12 +341,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <select
                 id="budgetTier"
                 value={formState.budgetTier}
-                onChange={(e) => setFormState({ ...formState, budgetTier: e.target.value as BudgetTier })}
+                onChange={(e) => {
+                  const parsed = budgetTierSchema.safeParse(e.target.value);
+                  if (parsed.success) {
+                    setFormState({ ...formState, budgetTier: parsed.data });
+                  }
+                }}
                 className={inputClasses}
               >
                 <option value="zero_cost">Zero Cost (Free DIY &amp; Timing)</option>
-                <option value="low_cost">Low Cost (Weatherstripping &amp; DIY Box Fan)</option>
-                <option value="moderate_investment">Moderate Investment (HEPA Purifier &amp; Upgrades)</option>
+                <option value="low_cost">
+                  Low Cost (Weatherstripping &amp; DIY Box Fan)
+                </option>
+                <option value="moderate_investment">
+                  Moderate Investment (HEPA Purifier &amp; Upgrades)
+                </option>
               </select>
             </div>
           </div>

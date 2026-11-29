@@ -1,12 +1,13 @@
 import type { Request, Response } from 'express';
-import type { GeminiStructuredExplanation } from '../../types';
-import { runStructuredAssist } from '../../lib/ai';
-import type { StructuredGeminiClient } from '../../lib/ai';
+import { runStructuredAssist, type StructuredGeminiClient } from '../../lib/ai';
 import type { TtlCache } from '../../lib/cache';
 import type { AppEnvConfig } from '../../lib/config';
 import type { CircuitBreaker } from '../../lib/resilience';
 import type { ServerLogger } from '../../lib/security';
 import { assistRequestSchema, validateInput } from '../../lib/validation';
+import type { GeminiStructuredExplanation } from '../../types';
+import { APP_DEFAULTS } from '../constants';
+import { sendErrorResponse } from './httpResponses';
 
 export interface AssistHandlerDeps {
   envConfig: AppEnvConfig;
@@ -26,18 +27,17 @@ export function createAssistHandler(deps: AssistHandlerDeps) {
     const validation = validateInput(assistRequestSchema, req.body);
 
     if (!validation.ok) {
-      deps.logger.log({
+      sendErrorResponse({
+        logger: deps.logger,
+        res,
         level: 'warn',
         event: 'assist_validation_failed',
         route: '/api/assist',
         method: 'POST',
         statusCode: 400,
-        durationMs: Date.now() - startedAt,
         errorCode: 'VALIDATION_ERROR',
-      });
-      res.status(400).json({
-        error: 'Invalid assistant request payload.',
-        code: 'VALIDATION_ERROR',
+        message: 'Invalid assistant request payload.',
+        durationMs: Date.now() - startedAt,
         issues: validation.errors,
       });
       return;
@@ -48,9 +48,9 @@ export function createAssistHandler(deps: AssistHandlerDeps) {
       cache: deps.cache,
       circuitBreaker: deps.circuitBreaker,
       client: deps.client,
-      timeoutMs: deps.timeoutMs ?? 8_000,
-      maxRetries: deps.maxRetries ?? 1,
-      baseDelayMs: deps.baseDelayMs ?? 150,
+      timeoutMs: deps.timeoutMs ?? APP_DEFAULTS.assistTimeoutMs,
+      maxRetries: deps.maxRetries ?? APP_DEFAULTS.assistMaxRetries,
+      baseDelayMs: deps.baseDelayMs ?? APP_DEFAULTS.assistBaseDelayMs,
       sleepFn: deps.sleepFn,
     });
 

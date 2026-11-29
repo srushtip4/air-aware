@@ -105,6 +105,20 @@ function defaultSleep(ms: number): Promise<void> {
   });
 }
 
+export function getErrorStatusCode(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) {
+    return undefined;
+  }
+  const record = error as { statusCode?: unknown; status?: unknown };
+  if (typeof record.statusCode === 'number') {
+    return record.statusCode;
+  }
+  if (typeof record.status === 'number') {
+    return record.status;
+  }
+  return undefined;
+}
+
 export function isTransientError(error: unknown): boolean {
   if (error instanceof CircuitOpenError) {
     return false;
@@ -112,17 +126,9 @@ export function isTransientError(error: unknown): boolean {
   if (error instanceof UpstreamTimeoutError) {
     return true;
   }
-  if (typeof error === 'object' && error !== null && 'statusCode' in error) {
-    const status = (error as { statusCode?: unknown }).statusCode;
-    if (typeof status === 'number') {
-      return status === 429 || status >= 500;
-    }
-  }
-  if (typeof error === 'object' && error !== null && 'status' in error) {
-    const status = (error as { status?: unknown }).status;
-    if (typeof status === 'number') {
-      return status === 429 || status >= 500;
-    }
+  const status = getErrorStatusCode(error);
+  if (status !== undefined) {
+    return status === 429 || status >= 500;
   }
   if (error instanceof Error) {
     const msg = error.message.toLowerCase();

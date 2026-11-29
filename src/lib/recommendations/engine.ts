@@ -15,6 +15,9 @@ export interface RecommendationInput {
   now?: Date;
 }
 
+const SHORT_COMMUTE_KM_THRESHOLD = 5;
+const MIN_WFH_COMMUTE_DAYS = 2;
+
 export const MEDICAL_DISCLAIMER =
   'Not medical advice: AirAware provides general environmental and exposure-reduction guidance based on air quality data. Always follow instructions from a qualified healthcare professional for asthma, heart, lung, or pediatric symptoms.';
 
@@ -23,23 +26,12 @@ function hasVulnerableMembers(profile: UserProfile): boolean {
   return hasChildren || hasElderly || hasRespiratoryCondition;
 }
 
-function buildDailyRoutine(
+function buildMorningRoutineItem(
   band: AqiCategoryBand,
-  trend: AqiTrend,
-  profile: UserProfile,
-): RecommendationItem[] {
-  const vulnerable = hasVulnerableMembers(profile);
-  const items: RecommendationItem[] = [];
-  const isSevereOrVeryPoor = band === 'Very Poor' || band === 'Severe';
-  const isPoorOrWorse = band === 'Poor' || isSevereOrVeryPoor;
-  const exposedCommute =
-    profile.commuteMode === 'walk' ||
-    profile.commuteMode === 'bicycle' ||
-    profile.commuteMode === 'motorcycle';
-
-  // Early morning slot
-  if (isSevereOrVeryPoor) {
-    items.push({
+  vulnerable: boolean,
+): RecommendationItem {
+  if (band === 'Very Poor' || band === 'Severe') {
+    return {
       id: 'routine-morning-stay-indoors',
       group: 'dailyRoutine',
       timeSlot: 'early_morning',
@@ -51,43 +43,50 @@ function buildDailyRoutine(
       priority: 'critical',
       tags: ['inversion', 'morning', 'exposure'],
       applicableToVulnerable: true,
-    });
-  } else if (band === 'Poor' || (band === 'Moderate' && vulnerable)) {
-    items.push({
+    };
+  }
+
+  if (band === 'Poor' || (band === 'Moderate' && vulnerable)) {
+    return {
       id: 'routine-morning-delay-outdoor',
       group: 'dailyRoutine',
       timeSlot: 'early_morning',
       title: 'Delay outdoor exercise until late morning',
       summary:
         'Postpone jogging, school-yard sports, or morning walks until midday sun disperses surface haze.',
-      rationale:
-        vulnerable
-          ? `AQI is ${band} and household includes vulnerable members who react earlier to morning haze.`
-          : `AQI is ${band}; early-morning dispersion is typically poor.`,
+      rationale: vulnerable
+        ? `AQI is ${band} and household includes vulnerable members who react earlier to morning haze.`
+        : `AQI is ${band}; early-morning dispersion is typically poor.`,
       costTier: 'free',
       priority: 'high',
       tags: ['morning', 'exercise'],
       applicableToVulnerable: vulnerable,
-    });
-  } else {
-    items.push({
-      id: 'routine-morning-normal',
-      group: 'dailyRoutine',
-      timeSlot: 'early_morning',
-      title: 'Safe window for outdoor activity with light dust awareness',
-      summary:
-        'Morning air quality supports regular outdoor walks and active school commutes.',
-      rationale: `AQI band is ${band}, posing minimal risk for healthy individuals.`,
-      costTier: 'free',
-      priority: 'low',
-      tags: ['morning', 'active'],
-      applicableToVulnerable: false,
-    });
+    };
   }
 
-  // Midday slot (ventilation & errands)
+  return {
+    id: 'routine-morning-normal',
+    group: 'dailyRoutine',
+    timeSlot: 'early_morning',
+    title: 'Safe window for outdoor activity with light dust awareness',
+    summary:
+      'Morning air quality supports regular outdoor walks and active school commutes.',
+    rationale: `AQI band is ${band}, posing minimal risk for healthy individuals.`,
+    costTier: 'free',
+    priority: 'low',
+    tags: ['morning', 'active'],
+    applicableToVulnerable: false,
+  };
+}
+
+function buildMiddayRoutineItem(
+  band: AqiCategoryBand,
+  trend: AqiTrend,
+  isPoorOrWorse: boolean,
+  vulnerable: boolean,
+): RecommendationItem {
   if (band === 'Severe') {
-    items.push({
+    return {
       id: 'routine-midday-minimal-travel',
       group: 'dailyRoutine',
       timeSlot: 'midday',
@@ -102,9 +101,11 @@ function buildDailyRoutine(
       priority: 'critical',
       tags: ['midday', 'errands', 'n95'],
       applicableToVulnerable: true,
-    });
-  } else if (isPoorOrWorse || (band === 'Moderate' && vulnerable)) {
-    items.push({
+    };
+  }
+
+  if (isPoorOrWorse || (band === 'Moderate' && vulnerable)) {
+    return {
       id: 'routine-midday-window',
       group: 'dailyRoutine',
       timeSlot: 'midday',
@@ -121,24 +122,42 @@ function buildDailyRoutine(
       priority: 'high',
       tags: ['midday', 'ventilation', 'timing'],
       applicableToVulnerable: true,
-    });
-  } else {
-    items.push({
-      id: 'routine-midday-ventilate',
-      group: 'dailyRoutine',
-      timeSlot: 'midday',
-      title: 'Refresh indoor rooms with midday cross-ventilation',
-      summary:
-        'Open opposite-facing windows for 20–30 minutes around midday to flush out indoor CO2 and cooking humidity.',
-      rationale: `Outdoor AQI (${band}) is cleaner than stagnant indoor CO2 buildup.`,
-      costTier: 'free',
-      priority: 'medium',
-      tags: ['midday', 'ventilation'],
-      applicableToVulnerable: true,
-    });
+    };
   }
 
-  // Commute-specific routine item
+  return {
+    id: 'routine-midday-ventilate',
+    group: 'dailyRoutine',
+    timeSlot: 'midday',
+    title: 'Refresh indoor rooms with midday cross-ventilation',
+    summary:
+      'Open opposite-facing windows for 20–30 minutes around midday to flush out indoor CO2 and cooking humidity.',
+    rationale: `Outdoor AQI (${band}) is cleaner than stagnant indoor CO2 buildup.`,
+    costTier: 'free',
+    priority: 'medium',
+    tags: ['midday', 'ventilation'],
+    applicableToVulnerable: true,
+  };
+}
+
+function buildDailyRoutine(
+  band: AqiCategoryBand,
+  trend: AqiTrend,
+  profile: UserProfile,
+): RecommendationItem[] {
+  const vulnerable = hasVulnerableMembers(profile);
+  const isSevereOrVeryPoor = band === 'Very Poor' || band === 'Severe';
+  const isPoorOrWorse = band === 'Poor' || isSevereOrVeryPoor;
+  const exposedCommute =
+    profile.commuteMode === 'walk' ||
+    profile.commuteMode === 'bicycle' ||
+    profile.commuteMode === 'motorcycle';
+
+  const items: RecommendationItem[] = [
+    buildMorningRoutineItem(band, vulnerable),
+    buildMiddayRoutineItem(band, trend, isPoorOrWorse, vulnerable),
+  ];
+
   if (exposedCommute && profile.commuteDistanceKmOneWay > 0 && isPoorOrWorse) {
     items.push({
       id: 'routine-commute-protection',
@@ -154,7 +173,6 @@ function buildDailyRoutine(
     });
   }
 
-  // Evening & Night slots
   items.push({
     id: 'routine-evening-lockdown',
     group: 'dailyRoutine',
@@ -195,82 +213,85 @@ function buildDailyRoutine(
   return items;
 }
 
-function buildIndoorHacks(
-  band: AqiCategoryBand,
+function buildFreeIndoorHacks(
+  isUnhealthy: boolean,
   trend: AqiTrend,
   profile: UserProfile,
+  vulnerable: boolean,
 ): RecommendationItem[] {
-  const hacks: RecommendationItem[] = [];
-  const isUnhealthy = getBandMetadata(band).isUnhealthy;
-  const vulnerable = hasVulnerableMembers(profile);
+  return [
+    {
+      id: 'hack-free-ventilation-timing',
+      group: 'indoorHacks',
+      title: 'Timed cross-ventilation & outdoor-spike lockdown',
+      summary:
+        isUnhealthy || trend === 'worsening'
+          ? 'Keep windows shut during morning/evening peaks and when AQI is worsening; open briefly only if midday air clears.'
+          : 'Ventilate for 20 minutes midday while keeping traffic-facing windows shut during rush hour.',
+      rationale:
+        'Synchronizing window opening with atmospheric dispersion cuts infiltration without extra cost.',
+      costTier: 'free',
+      priority: isUnhealthy ? 'critical' : 'medium',
+      tags: ['ventilation', 'free', profile.homeType],
+      applicableToVulnerable: true,
+      impactActionId: 'timed_ventilation_and_sealing',
+    },
+    {
+      id: 'hack-free-gap-sealing',
+      group: 'indoorHacks',
+      title:
+        profile.homeType === 'shared_room'
+          ? 'Seal your single-room door sweep and window edges with rolled cloth'
+          : 'Block door undercuts and window drafts with damp rolled towels',
+      summary:
+        profile.homeType === 'independent_house' ||
+        profile.homeType === 'semi_detached'
+          ? 'Ground-level entry doors and older wooden frames leak heavy smog; press rolled damp towels at bottom door thresholds overnight.'
+          : 'Press rolled cloths along balcony sliding tracks and front-door gaps during peak smog hours.',
+      rationale: `Tailored to ${profile.homeType} leakage paths to slow outdoor PM2.5 entry.`,
+      costTier: 'free',
+      priority: isUnhealthy ? 'high' : 'low',
+      tags: ['sealing', 'free', profile.homeType],
+      applicableToVulnerable: true,
+      impactActionId: 'timed_ventilation_and_sealing',
+    },
+    {
+      id: 'hack-free-cooking-ventilation',
+      group: 'indoorHacks',
+      title: 'Cover pots, vent cooking steam, and pause indoor smoke sources',
+      summary:
+        'Use lids when simmering/frying, run kitchen exhaust or crack only the kitchen window while cooking, and eliminate incense sticks, mosquito coils, and candles.',
+      rationale:
+        'High-heat frying and indoor incense spike indoor PM2.5 above outdoor Severe levels within minutes.',
+      costTier: 'free',
+      priority: 'high',
+      tags: ['cooking', 'free', profile.cookingFuel],
+      applicableToVulnerable: true,
+      impactActionId: 'kitchen_exhaust_ventilation',
+    },
+    {
+      id: 'hack-free-wet-mopping',
+      group: 'indoorHacks',
+      title: 'Wet-mop floors and wipe sills instead of dry sweeping',
+      summary:
+        'Dry brooms kick settled fine dust back into breathing height. Use a damp mop or microfiber cloth daily.',
+      rationale:
+        'Prevents resuspension of toxic heavy-metal and soot particles indoors.',
+      costTier: 'free',
+      priority: vulnerable || isUnhealthy ? 'high' : 'low',
+      tags: ['cleaning', 'free'],
+      applicableToVulnerable: true,
+    },
+  ];
+}
 
-  // FREE TIER (always included)
-  hacks.push({
-    id: 'hack-free-ventilation-timing',
-    group: 'indoorHacks',
-    title: 'Timed cross-ventilation & outdoor-spike lockdown',
-    summary:
-      isUnhealthy || trend === 'worsening'
-        ? 'Keep windows shut during morning/evening peaks and when AQI is worsening; open briefly only if midday air clears.'
-        : 'Ventilate for 20 minutes midday while keeping traffic-facing windows shut during rush hour.',
-    rationale: 'Synchronizing window opening with atmospheric dispersion cuts infiltration without extra cost.',
-    costTier: 'free',
-    priority: isUnhealthy ? 'critical' : 'medium',
-    tags: ['ventilation', 'free', profile.homeType],
-    applicableToVulnerable: true,
-    impactActionId: 'timed_ventilation_and_sealing',
-  });
-
-  hacks.push({
-    id: 'hack-free-gap-sealing',
-    group: 'indoorHacks',
-    title:
-      profile.homeType === 'shared_room'
-        ? 'Seal your single-room door sweep and window edges with rolled cloth'
-        : 'Block door undercuts and window drafts with damp rolled towels',
-    summary:
-      profile.homeType === 'independent_house' || profile.homeType === 'semi_detached'
-        ? 'Ground-level entry doors and older wooden frames leak heavy smog; press rolled damp towels at bottom door thresholds overnight.'
-        : 'Press rolled cloths along balcony sliding tracks and front-door gaps during peak smog hours.',
-    rationale: `Tailored to ${profile.homeType} leakage paths to slow outdoor PM2.5 entry.`,
-    costTier: 'free',
-    priority: isUnhealthy ? 'high' : 'low',
-    tags: ['sealing', 'free', profile.homeType],
-    applicableToVulnerable: true,
-    impactActionId: 'timed_ventilation_and_sealing',
-  });
-
-  hacks.push({
-    id: 'hack-free-cooking-ventilation',
-    group: 'indoorHacks',
-    title: 'Cover pots, vent cooking steam, and pause indoor smoke sources',
-    summary:
-      'Use lids when simmering/frying, run kitchen exhaust or crack only the kitchen window while cooking, and eliminate incense sticks, mosquito coils, and candles.',
-    rationale:
-      'High-heat frying and indoor incense spike indoor PM2.5 above outdoor Severe levels within minutes.',
-    costTier: 'free',
-    priority: 'high',
-    tags: ['cooking', 'free', profile.cookingFuel],
-    applicableToVulnerable: true,
-    impactActionId: 'kitchen_exhaust_ventilation',
-  });
-
-  hacks.push({
-    id: 'hack-free-wet-mopping',
-    group: 'indoorHacks',
-    title: 'Wet-mop floors and wipe sills instead of dry sweeping',
-    summary:
-      'Dry brooms kick settled fine dust back into breathing height. Use a damp mop or microfiber cloth daily.',
-    rationale: 'Prevents resuspension of toxic heavy-metal and soot particles indoors.',
-    costTier: 'free',
-    priority: vulnerable || isUnhealthy ? 'high' : 'low',
-    tags: ['cleaning', 'free'],
-    applicableToVulnerable: true,
-  });
-
-  // LOW-COST TIER
-  if (profile.budgetTier === 'low_cost' || profile.budgetTier === 'moderate_investment') {
-    hacks.push({
+function buildLowCostIndoorHacks(
+  isUnhealthy: boolean,
+  profile: UserProfile,
+  vulnerable: boolean,
+): RecommendationItem[] {
+  return [
+    {
       id: 'hack-lowcost-diy-box-fan',
       group: 'indoorHacks',
       title: 'Build a DIY box-fan + MERV-13 filter cleaner (Corsi-Rosenthal style)',
@@ -283,26 +304,30 @@ function buildIndoorHacks(
       tags: ['filtration', 'diy', 'low_cost'],
       applicableToVulnerable: true,
       impactActionId: 'diy_box_fan_filter',
-    });
-
-    hacks.push({
+    },
+    {
       id: 'hack-lowcost-weatherstripping',
       group: 'indoorHacks',
       title: 'Apply adhesive foam weatherstripping and rubber door sweeps',
       summary:
         'Install low-cost peel-and-stick EPDM foam strips around window sashes and a bottom sweep on exterior doors.',
-    rationale: `Reduces continuous smog leakage in ${profile.homeType} frames throughout winter.`,
+      rationale: `Reduces continuous smog leakage in ${profile.homeType} frames throughout winter.`,
       costTier: 'low_cost',
       priority: isUnhealthy ? 'high' : 'low',
       tags: ['sealing', 'weatherstripping', 'low_cost'],
       applicableToVulnerable: true,
       impactActionId: 'timed_ventilation_and_sealing',
-    });
-  }
+    },
+  ];
+}
 
-  // INVESTMENT TIER
-  if (profile.budgetTier === 'moderate_investment') {
-    hacks.push({
+function buildInvestmentIndoorHacks(
+  isUnhealthy: boolean,
+  profile: UserProfile,
+  vulnerable: boolean,
+): RecommendationItem[] {
+  const hacks: RecommendationItem[] = [
+    {
       id: 'hack-investment-hepa-purifier',
       group: 'indoorHacks',
       title: 'Run a true HEPA (H13) air purifier sized to bedroom CADR',
@@ -314,203 +339,273 @@ function buildIndoorHacks(
       priority: isUnhealthy || vulnerable ? 'high' : 'medium',
       tags: ['hepa', 'investment'],
       applicableToVulnerable: true,
-    });
+    },
+  ];
 
-    if (profile.cookingFuel === 'lpg' || profile.cookingFuel === 'piped_gas') {
-      hacks.push({
-        id: 'hack-investment-induction-addon',
-        group: 'indoorHacks',
-        title: 'Use a portable induction burner for daily boiling and simmering',
-        summary:
-          'Offloading tea, rice, and slow-simmer dishes to an electric induction hotplate removes indoor NO2 and flame moisture.',
-        rationale: 'Gas combustion indoors emits NO2 and ultrafine particles even without smoke.',
-        costTier: 'investment',
-        priority: vulnerable ? 'high' : 'medium',
-        tags: ['cooking', 'induction', 'investment'],
-        applicableToVulnerable: true,
-        impactActionId: 'clean_cooking_lpg_to_induction',
-      });
-    }
+  if (profile.cookingFuel === 'lpg' || profile.cookingFuel === 'piped_gas') {
+    hacks.push({
+      id: 'hack-investment-induction-addon',
+      group: 'indoorHacks',
+      title: 'Use a portable induction burner for daily boiling and simmering',
+      summary:
+        'Offloading tea, rice, and slow-simmer dishes to an electric induction hotplate removes indoor NO2 and flame moisture.',
+      rationale:
+        'Gas combustion indoors emits NO2 and ultrafine particles even without smoke.',
+      costTier: 'investment',
+      priority: vulnerable ? 'high' : 'medium',
+      tags: ['cooking', 'induction', 'investment'],
+      applicableToVulnerable: true,
+      impactActionId: 'clean_cooking_lpg_to_induction',
+    });
   }
 
   return hacks;
+}
+
+function buildIndoorHacks(
+  band: AqiCategoryBand,
+  trend: AqiTrend,
+  profile: UserProfile,
+): RecommendationItem[] {
+  const isUnhealthy = getBandMetadata(band).isUnhealthy;
+  const vulnerable = hasVulnerableMembers(profile);
+  const hacks = buildFreeIndoorHacks(isUnhealthy, trend, profile, vulnerable);
+
+  if (
+    profile.budgetTier === 'low_cost' ||
+    profile.budgetTier === 'moderate_investment'
+  ) {
+    hacks.push(...buildLowCostIndoorHacks(isUnhealthy, profile, vulnerable));
+  }
+
+  if (profile.budgetTier === 'moderate_investment') {
+    hacks.push(...buildInvestmentIndoorHacks(isUnhealthy, profile, vulnerable));
+  }
+
+  return hacks;
+}
+
+function buildCommuteAlternatives(
+  band: AqiCategoryBand,
+  isUnhealthy: boolean,
+  profile: UserProfile,
+): RecommendationItem[] {
+  const isMotorizedPrivate =
+    profile.commuteMode === 'car_petrol' ||
+    profile.commuteMode === 'car_diesel' ||
+    profile.commuteMode === 'motorcycle';
+
+  if (!isMotorizedPrivate || profile.commuteDistanceKmOneWay <= 0) {
+    return [
+      {
+        id: 'alt-commute-keep-low-emission',
+        group: 'sustainableAlternatives',
+        title: 'Maintain your low-emission commute and combine errands',
+        summary: `Your current commute (${profile.commuteMode}) already avoids private car tailpipe pollution. Bundle errands into single trips and advocate for shaded, swept transit stops.`,
+        rationale:
+          'Low-emission travel keeps neighborhood roadside PM2.5 lower for everyone.',
+        costTier: 'free',
+        priority: 'low',
+        tags: ['commute', 'low-emission'],
+        applicableToVulnerable: true,
+      },
+    ];
+  }
+
+  const transitAction =
+    profile.commuteMode === 'motorcycle'
+      ? 'shift_motorcycle_to_transit'
+      : 'shift_car_to_transit';
+
+  if (profile.commuteDistanceKmOneWay <= SHORT_COMMUTE_KM_THRESHOLD) {
+    return [
+      {
+        id: 'alt-commute-short-active',
+        group: 'sustainableAlternatives',
+        title: isUnhealthy
+          ? 'Shift short <5 km trips to local bus/metro on high-smog days'
+          : 'Walk or cycle your short <5 km commute instead of driving',
+        summary: isUnhealthy
+          ? `Your ${profile.commuteDistanceKmOneWay} km trip creates disproportionately high cold-start tailpipe emissions; use public transit when AQI is ${band} and walk/cycle on cleaner days.`
+          : `Short ${profile.commuteDistanceKmOneWay} km cold-start trips emit the most pollution per km; walking or cycling eliminates tailpipe CO2e and PM2.5 completely.`,
+        rationale:
+          'Short motorized trips suffer peak cold-engine catalytic inefficiency.',
+        costTier: 'free',
+        priority: 'high',
+        tags: ['commute', 'short-trip'],
+        applicableToVulnerable: false,
+        impactActionId: isUnhealthy ? transitAction : 'shift_car_to_bike_walk',
+      },
+    ];
+  }
+
+  const items: RecommendationItem[] = [
+    {
+      id: 'alt-commute-transit',
+      group: 'sustainableAlternatives',
+      title: 'Switch regular commute to metro, rail, or bus transit',
+      summary: `Replacing ${profile.commuteDistanceKmOneWay} km one-way ${profile.commuteMode} trips with public transit cuts per-commuter CO2e and roadside PM2.5.`,
+      rationale:
+        'Higher passenger occupancy sharply lowers particulate emissions per person-km.',
+      costTier: 'low_cost',
+      priority: 'high',
+      tags: ['transit', 'commute'],
+      applicableToVulnerable: true,
+      impactActionId: transitAction,
+    },
+  ];
+
+  if (
+    profile.commuteMode === 'car_petrol' ||
+    profile.commuteMode === 'car_diesel'
+  ) {
+    items.push({
+      id: 'alt-commute-carpool',
+      group: 'sustainableAlternatives',
+      title: 'Coordinate a 2–3 person neighborhood or office carpool',
+      summary:
+        'Where transit routes are sparse, sharing rides cuts vehicle-kilometers and fuel cost by more than half.',
+      rationale:
+        'Directly removes single-occupancy cars during peak winter traffic.',
+      costTier: 'free',
+      priority: 'medium',
+      tags: ['carpool', 'community'],
+      applicableToVulnerable: true,
+      impactActionId: 'shift_car_to_carpool',
+    });
+  }
+
+  if (isUnhealthy && profile.commuteDaysPerWeek >= MIN_WFH_COMMUTE_DAYS) {
+    items.push({
+      id: 'alt-commute-wfh-hybrid',
+      group: 'sustainableAlternatives',
+      title: 'Request 2 remote-work days/week during Severe/Poor smog alerts',
+      summary:
+        'Replacing 2 peak smog commutes per week avoids traffic exposure and removes round-trip exhaust emissions.',
+      rationale:
+        'Cuts both personal rush-hour inhalation and aggregate road congestion.',
+      costTier: 'free',
+      priority: 'high',
+      tags: ['wfh', 'smog-alert'],
+      applicableToVulnerable: true,
+      impactActionId: 'shift_car_to_wfh',
+    });
+  }
+
+  return items;
+}
+
+function buildCookingAlternatives(profile: UserProfile): RecommendationItem[] {
+  if (
+    profile.cookingFuel === 'biomass_wood' ||
+    profile.cookingFuel === 'coal_kerosene'
+  ) {
+    return [
+      {
+        id: 'alt-cooking-clean-transition',
+        group: 'sustainableAlternatives',
+        title:
+          'Transition from solid wood/coal cooking to LPG or electric induction',
+        summary:
+          'Unvented wood, dung, or coal stoves release extreme indoor PM2.5. Prioritize subsidized LPG refill programs or shared community clean-cooking kitchens.',
+        rationale:
+          'WHO identifies clean cooking fuel transitions as one of the highest-impact PM2.5 health interventions.',
+        costTier: profile.budgetTier === 'zero_cost' ? 'low_cost' : 'investment',
+        priority: 'critical',
+        tags: ['cooking', 'biomass', 'lpg'],
+        applicableToVulnerable: true,
+        impactActionId: 'clean_cooking_biomass_to_lpg',
+      },
+    ];
+  }
+
+  if (profile.cookingFuel === 'lpg' || profile.cookingFuel === 'piped_gas') {
+    return [
+      {
+        id: 'alt-cooking-electric-shift',
+        group: 'sustainableAlternatives',
+        title:
+          'Shift water boiling and slow-simmering to electric kettle or induction',
+        summary:
+          'Using an electric kettle or induction burner reduces indoor NO2 and combustion moisture when windows are closed for smog.',
+        rationale:
+          'Cuts flame-related indoor pollutants in tightly sealed winter homes.',
+        costTier: 'low_cost',
+        priority: 'medium',
+        tags: ['cooking', 'electric'],
+        applicableToVulnerable: true,
+        impactActionId: 'clean_cooking_lpg_to_induction',
+      },
+    ];
+  }
+
+  return [];
+}
+
+function buildHeatingAlternatives(profile: UserProfile): RecommendationItem[] {
+  if (
+    profile.heatingSource !== 'wood_biomass' &&
+    profile.heatingSource !== 'coal_charcoal'
+  ) {
+    return [];
+  }
+
+  return [
+    {
+      id: 'alt-heating-no-solid-burn',
+      group: 'sustainableAlternatives',
+      title: 'Stop indoor wood/coal space heating; switch to sealed electric warmth',
+      summary:
+        'Replace open wood, coal, or charcoal braziers with layered thermal clothing, hot-water bottles, or an oil-filled electric radiator/heat pump.',
+      rationale:
+        'Indoor solid-fuel burning causes fatal CO risk and massive neighborhood PM2.5 spikes.',
+      costTier: profile.budgetTier === 'zero_cost' ? 'free' : 'investment',
+      priority: 'critical',
+      tags: ['heating', 'wood', 'safety'],
+      applicableToVulnerable: true,
+      impactActionId: 'replace_wood_heating_with_electric',
+    },
+  ];
 }
 
 function buildSustainableAlternatives(
   band: AqiCategoryBand,
   profile: UserProfile,
 ): RecommendationItem[] {
-  const items: RecommendationItem[] = [];
   const isUnhealthy = getBandMetadata(band).isUnhealthy;
-  const isMotorizedPrivate =
-    profile.commuteMode === 'car_petrol' ||
-    profile.commuteMode === 'car_diesel' ||
-    profile.commuteMode === 'motorcycle';
 
-  // Commute alternatives
-  if (isMotorizedPrivate && profile.commuteDistanceKmOneWay > 0) {
-    if (profile.commuteDistanceKmOneWay <= 5) {
-      items.push({
-        id: 'alt-commute-short-active',
-        group: 'sustainableAlternatives',
-        title: isUnhealthy
-          ? 'Shift short <5 km trips to local bus/metro on high-smog days'
-          : 'Walk or cycle your short <5 km commute instead of driving',
-        summary:
-          isUnhealthy
-            ? `Your ${profile.commuteDistanceKmOneWay} km trip creates disproportionately high cold-start tailpipe emissions; use public transit when AQI is ${band} and walk/cycle on cleaner days.`
-            : `Short ${profile.commuteDistanceKmOneWay} km cold-start trips emit the most pollution per km; walking or cycling eliminates tailpipe CO2e and PM2.5 completely.`,
-        rationale: 'Short motorized trips suffer peak cold-engine catalytic inefficiency.',
-        costTier: 'free',
-        priority: 'high',
-        tags: ['commute', 'short-trip'],
-        applicableToVulnerable: false,
-        impactActionId: isUnhealthy
-          ? profile.commuteMode === 'motorcycle'
-            ? 'shift_motorcycle_to_transit'
-            : 'shift_car_to_transit'
-          : 'shift_car_to_bike_walk',
-      });
-    } else {
-      items.push({
-        id: 'alt-commute-transit',
-        group: 'sustainableAlternatives',
-        title: 'Switch regular commute to metro, rail, or bus transit',
-        summary: `Replacing ${profile.commuteDistanceKmOneWay} km one-way ${profile.commuteMode} trips with public transit cuts per-commuter CO2e and roadside PM2.5.`,
-        rationale: 'Higher passenger occupancy sharply lowers particulate emissions per person-km.',
-        costTier: 'low_cost',
-        priority: 'high',
-        tags: ['transit', 'commute'],
-        applicableToVulnerable: true,
-        impactActionId:
-          profile.commuteMode === 'motorcycle'
-            ? 'shift_motorcycle_to_transit'
-            : 'shift_car_to_transit',
-      });
-
-      if (profile.commuteMode === 'car_petrol' || profile.commuteMode === 'car_diesel') {
-        items.push({
-          id: 'alt-commute-carpool',
-          group: 'sustainableAlternatives',
-          title: 'Coordinate a 2–3 person neighborhood or office carpool',
-          summary:
-            'Where transit routes are sparse, sharing rides cuts vehicle-kilometers and fuel cost by more than half.',
-          rationale: 'Directly removes single-occupancy cars during peak winter traffic.',
-          costTier: 'free',
-          priority: 'medium',
-          tags: ['carpool', 'community'],
-          applicableToVulnerable: true,
-          impactActionId: 'shift_car_to_carpool',
-        });
-      }
-
-      if (isUnhealthy && profile.commuteDaysPerWeek >= 2) {
-        items.push({
-          id: 'alt-commute-wfh-hybrid',
-          group: 'sustainableAlternatives',
-          title: 'Request 2 remote-work days/week during Severe/Poor smog alerts',
-          summary:
-            'Replacing 2 peak smog commutes per week avoids traffic exposure and removes round-trip exhaust emissions.',
-          rationale: 'Cuts both personal rush-hour inhalation and aggregate road congestion.',
-          costTier: 'free',
-          priority: 'high',
-          tags: ['wfh', 'smog-alert'],
-          applicableToVulnerable: true,
-          impactActionId: 'shift_car_to_wfh',
-        });
-      }
-    }
-  } else {
-    items.push({
-      id: 'alt-commute-keep-low-emission',
+  return [
+    ...buildCommuteAlternatives(band, isUnhealthy, profile),
+    ...buildCookingAlternatives(profile),
+    ...buildHeatingAlternatives(profile),
+    {
+      id: 'alt-community-no-waste-burning',
       group: 'sustainableAlternatives',
-      title: 'Maintain your low-emission commute and combine errands',
-      summary: `Your current commute (${profile.commuteMode}) already avoids private car tailpipe pollution. Bundle errands into single trips and advocate for shaded, swept transit stops.`,
-      rationale: 'Low-emission travel keeps neighborhood roadside PM2.5 lower for everyone.',
+      title: 'Never burn dry leaves, trash, or winter bonfires—compost instead',
+      summary:
+        'Open burning of yard waste and plastics emits toxic dioxins and fine smoke directly at ground level. Bag leaves for municipal mulching or home compost.',
+      rationale:
+        'Local trash/leaf fires are a major preventable driver of winter nighttime AQI spikes.',
       costTier: 'free',
-      priority: 'low',
-      tags: ['commute', 'low-emission'],
+      priority: 'high',
+      tags: ['waste-burning', 'community'],
       applicableToVulnerable: true,
-    });
-  }
-
-  // Cooking fuel alternatives
-  if (profile.cookingFuel === 'biomass_wood' || profile.cookingFuel === 'coal_kerosene') {
-    items.push({
-      id: 'alt-cooking-clean-transition',
+      impactActionId: 'stop_open_waste_burning',
+    },
+    {
+      id: 'alt-community-action-circle',
       group: 'sustainableAlternatives',
-      title: 'Transition from solid wood/coal cooking to LPG or electric induction',
+      title: 'Organize neighborhood anti-idling & shared AQI alert circles',
       summary:
-        'Unvented wood, dung, or coal stoves release extreme indoor PM2.5. Prioritize subsidized LPG refill programs or shared community clean-cooking kitchens.',
-      rationale: 'WHO identifies clean cooking fuel transitions as one of the highest-impact PM2.5 health interventions.',
-      costTier: profile.budgetTier === 'zero_cost' ? 'low_cost' : 'investment',
-      priority: 'critical',
-      tags: ['cooking', 'biomass', 'lpg'],
-      applicableToVulnerable: true,
-      impactActionId: 'clean_cooking_biomass_to_lpg',
-    });
-  } else if (profile.cookingFuel === 'lpg' || profile.cookingFuel === 'piped_gas') {
-    items.push({
-      id: 'alt-cooking-electric-shift',
-      group: 'sustainableAlternatives',
-      title: 'Shift water boiling and slow-simmering to electric kettle or induction',
-      summary:
-        'Using an electric kettle or induction burner reduces indoor NO2 and combustion moisture when windows are closed for smog.',
-      rationale: 'Cuts flame-related indoor pollutants in tightly sealed winter homes.',
-      costTier: 'low_cost',
+        'Share daily AQI alerts with your apartment association or school parent group, request no-idling drop-off zones, and report illegal waste burning to local civic helplines.',
+      rationale:
+        'Collective behavioral shifts multiply individual household impact across streets.',
+      costTier: 'free',
       priority: 'medium',
-      tags: ['cooking', 'electric'],
+      tags: ['community', 'advocacy'],
       applicableToVulnerable: true,
-      impactActionId: 'clean_cooking_lpg_to_induction',
-    });
-  }
-
-  // Heating alternatives
-  if (profile.heatingSource === 'wood_biomass' || profile.heatingSource === 'coal_charcoal') {
-    items.push({
-      id: 'alt-heating-no-solid-burn',
-      group: 'sustainableAlternatives',
-      title: 'Stop indoor wood/coal space heating; switch to sealed electric warmth',
-      summary:
-        'Replace open wood, coal, or charcoal braziers with layered thermal clothing, hot-water bottles, or an oil-filled electric radiator/heat pump.',
-      rationale: 'Indoor solid-fuel burning causes fatal CO risk and massive neighborhood PM2.5 spikes.',
-      costTier: profile.budgetTier === 'zero_cost' ? 'free' : 'investment',
-      priority: 'critical',
-      tags: ['heating', 'wood', 'safety'],
-      applicableToVulnerable: true,
-      impactActionId: 'replace_wood_heating_with_electric',
-    });
-  }
-
-  // No waste burning & community action (universal)
-  items.push({
-    id: 'alt-community-no-waste-burning',
-    group: 'sustainableAlternatives',
-    title: 'Never burn dry leaves, trash, or winter bonfires—compost instead',
-    summary:
-      'Open burning of yard waste and plastics emits toxic dioxins and fine smoke directly at ground level. Bag leaves for municipal mulching or home compost.',
-    rationale: 'Local trash/leaf fires are a major preventable driver of winter nighttime AQI spikes.',
-    costTier: 'free',
-    priority: 'high',
-    tags: ['waste-burning', 'community'],
-    applicableToVulnerable: true,
-    impactActionId: 'stop_open_waste_burning',
-  });
-
-  items.push({
-    id: 'alt-community-action-circle',
-    group: 'sustainableAlternatives',
-    title: 'Organize neighborhood anti-idling & shared AQI alert circles',
-    summary:
-      'Share daily AQI alerts with your apartment association or school parent group, request no-idling drop-off zones, and report illegal waste burning to local civic helplines.',
-    rationale: 'Collective behavioral shifts multiply individual household impact across streets.',
-    costTier: 'free',
-    priority: 'medium',
-    tags: ['community', 'advocacy'],
-    applicableToVulnerable: true,
-  });
-
-  return items;
+    },
+  ];
 }
 
 function buildSafetyPrecautions(
@@ -573,11 +668,15 @@ function buildSafetyPrecautions(
     });
   }
 
-  if (hasRespiratoryCondition && (isUnhealthy || band === 'Moderate' || band === 'Satisfactory')) {
+  if (
+    hasRespiratoryCondition &&
+    (isUnhealthy || band === 'Moderate' || band === 'Satisfactory')
+  ) {
     precautions.push({
       id: 'safety-respiratory',
       severity: isUnhealthy ? 'emergency' : 'advisory',
-      title: 'Asthma / Respiratory Conditions: Keep action plan & reliever accessible',
+      title:
+        'Asthma / Respiratory Conditions: Keep action plan & reliever accessible',
       guidance:
         'Keep prescribed rescue inhalers or maintenance medications readily accessible, follow your clinician’s asthma/COPD action plan, and seek medical care promptly if wheezing or chest tightness worsens.',
       targetGroups: ['Individuals with asthma or respiratory conditions'],

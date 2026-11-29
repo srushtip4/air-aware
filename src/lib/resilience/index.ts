@@ -2,6 +2,7 @@ export {
   CircuitBreaker,
   CircuitOpenError,
   UpstreamTimeoutError,
+  getErrorStatusCode,
   isTransientError,
   withRetryAndTimeout,
   withTimeout,

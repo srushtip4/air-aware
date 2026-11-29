@@ -1,8 +1,16 @@
 import type { AirQualityReading, UserProfile } from '../types';
+import {
+  airQualityReadingSchema,
+  partialStoredProfileSchema,
+  userProfileSchema,
+} from './validation/schemas';
 
 const PROFILE_STORAGE_KEY = 'airaware_user_profile_v1';
 const READING_STORAGE_KEY = 'airaware_last_reading_v1';
 const DEMO_MODE_STORAGE_KEY = 'airaware_demo_mode_v1';
+const THEME_STORAGE_KEY = 'airaware_theme_v1';
+
+export type ThemeMode = 'light' | 'dark';
 
 export const DEFAULT_USER_PROFILE: UserProfile = {
   locationQuery: 'New Delhi',
@@ -21,112 +29,107 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
   budgetTier: 'low_cost',
 };
 
-export function loadStoredProfile(): UserProfile {
+function readStorageItem(key: string): string | null {
   try {
     if (typeof window === 'undefined') {
-      return DEFAULT_USER_PROFILE;
+      return null;
     }
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    if (!raw) {
-      return DEFAULT_USER_PROFILE;
-    }
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed === 'object' && parsed !== null) {
-      return { ...DEFAULT_USER_PROFILE, ...(parsed as Partial<UserProfile>) };
-    }
+    return localStorage.getItem(key);
   } catch {
-    // Fallback to default on corruption
+    return null;
   }
-  return DEFAULT_USER_PROFILE;
 }
 
-export function saveStoredProfile(profile: UserProfile): void {
+function writeStorageItem(key: string, value: string): void {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+      localStorage.setItem(key, value);
     }
   } catch {
     // Storage quota exceeded or disabled
   }
 }
 
-export function loadStoredReading(): AirQualityReading | null {
+export function loadStoredProfile(): UserProfile {
+  const raw = readStorageItem(PROFILE_STORAGE_KEY);
+  if (!raw) {
+    return DEFAULT_USER_PROFILE;
+  }
+
   try {
-    if (typeof window === 'undefined') {
-      return null;
+    const parsedJson: unknown = JSON.parse(raw);
+    const partialResult = partialStoredProfileSchema.safeParse(parsedJson);
+    if (!partialResult.success) {
+      return DEFAULT_USER_PROFILE;
     }
-    const raw = localStorage.getItem(READING_STORAGE_KEY);
-    if (!raw) {
-      return null;
-    }
-    return JSON.parse(raw) as AirQualityReading;
+
+    const mergedCandidate = {
+      ...DEFAULT_USER_PROFILE,
+      ...partialResult.data,
+      household: {
+        ...DEFAULT_USER_PROFILE.household,
+        ...partialResult.data.household,
+      },
+    };
+
+    const fullResult = userProfileSchema.safeParse(mergedCandidate);
+    return fullResult.success ? fullResult.data : DEFAULT_USER_PROFILE;
+  } catch {
+    return DEFAULT_USER_PROFILE;
+  }
+}
+
+export function saveStoredProfile(profile: UserProfile): void {
+  writeStorageItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+}
+
+export function loadStoredReading(): AirQualityReading | null {
+  const raw = readStorageItem(READING_STORAGE_KEY);
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsedJson: unknown = JSON.parse(raw);
+    const validated = airQualityReadingSchema.safeParse(parsedJson);
+    return validated.success ? validated.data : null;
   } catch {
     return null;
   }
 }
 
 export function saveStoredReading(reading: AirQualityReading): void {
-  try {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(READING_STORAGE_KEY, JSON.stringify(reading));
-    }
-  } catch {
-    // ignore
-  }
+  writeStorageItem(READING_STORAGE_KEY, JSON.stringify(reading));
 }
 
 export function loadStoredDemoMode(): boolean {
-  try {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    return localStorage.getItem(DEMO_MODE_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
+  return readStorageItem(DEMO_MODE_STORAGE_KEY) === 'true';
 }
 
-export type ThemeMode = 'light' | 'dark';
-
-const THEME_STORAGE_KEY = 'airaware_theme_v1';
+export function saveStoredDemoMode(isDemo: boolean): void {
+  writeStorageItem(DEMO_MODE_STORAGE_KEY, String(isDemo));
+}
 
 export function loadStoredTheme(): ThemeMode {
+  const stored = readStorageItem(THEME_STORAGE_KEY);
+  if (stored === 'light' || stored === 'dark') {
+    return stored;
+  }
+
   try {
-    if (typeof window === 'undefined') {
-      return 'light';
-    }
-    const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored === 'light' || stored === 'dark') {
-      return stored;
-    }
     if (
+      typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches
     ) {
       return 'dark';
     }
   } catch {
-    // Fallback to light
+    // Fallback to light when matchMedia is unavailable
   }
   return 'light';
 }
 
 export function saveStoredTheme(theme: ThemeMode): void {
-  try {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
-    }
-  } catch {
-    // ignore
-  }
-}
-
-export function saveStoredDemoMode(isDemo: boolean): void {
-  try {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(DEMO_MODE_STORAGE_KEY, String(isDemo));
-    }
-  } catch {
-    // ignore
-  }
+  writeStorageItem(THEME_STORAGE_KEY, theme);
 }
